@@ -34,7 +34,6 @@ class MailTask extends AbstractTask
         $this->plugin->add_hook('render_page', [$this, 'addHelpExamples']);
         $this->plugin->add_hook('render_page', [$this, 'createPredefinedInstructionsTemplate']);
         $this->plugin->add_hook('render_page', [$this, 'addTooltip']);
-        $this->plugin->add_hook('preferences_save', [$this, 'preferencesSave']);
         \rcmail::get_instance()->output->add_handlers(
             [
                 'aistyleselect' => [$this, 'style_select_create'],
