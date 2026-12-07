@@ -25,6 +25,8 @@ BypassFinals::enable();
  */
 final class OpenAITest extends TestCase
 {
+    use ReflectionHelper;
+
     protected RequestData $requestData;
     private EmailPrompt $prompt;
 
@@ -100,10 +102,10 @@ final class OpenAITest extends TestCase
         try {
             $openAI->generateEmail($this->requestData, $this->prompt);
         } catch (ProviderException $exception) {
-            self::assertSame('test-api-key', ReflectionHelper::getPrivateProperty($openAI, 'apiKey'));
-            self::assertSame('test-model', ReflectionHelper::getPrivateProperty($openAI, 'model'));
-            self::assertSame(2000, ReflectionHelper::getPrivateProperty($openAI, 'maxTokens'));
-            self::assertSame(0.5, ReflectionHelper::getPrivateProperty($openAI, 'creativity'));
+            self::assertSame('test-api-key', self::getPrivateProperty($openAI, 'apiKey'));
+            self::assertSame('test-model', self::getPrivateProperty($openAI, 'model'));
+            self::assertSame(2000, self::getPrivateProperty($openAI, 'maxTokens'));
+            self::assertSame(0.5, self::getPrivateProperty($openAI, 'creativity'));
         }
     }
 
