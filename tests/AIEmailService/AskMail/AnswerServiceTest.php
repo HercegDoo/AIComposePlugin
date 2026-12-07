@@ -62,4 +62,173 @@ final class AnswerServiceTest extends TestCase
         self::assertSame('', $result['answer']);
         self::assertSame([], $result['citations']);
     }
+
+    public function testNestedCitationKeepsSupportedAnswer(): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":[[1]]}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('PostgreSQL', $result['answer']);
+        self::assertSame([1], $result['citations']);
+    }
+
+    public function testNestedCitationsAreValidatedAndDeduplicated(): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":[[2,1],[[1]],[99]]}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('PostgreSQL', $result['answer']);
+        self::assertSame([2, 1], $result['citations']);
+    }
+
+    public function testCitationAtDeepestFollowedNestingIsAccepted(): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":[[[[1]]]]}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('PostgreSQL', $result['answer']);
+        self::assertSame([1], $result['citations']);
+    }
+
+    public function testCitationBeyondNestingLimitIsIgnored(): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":[[[[[1]]]]]}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('', $result['answer']);
+        self::assertSame([], $result['citations']);
+    }
+
+    /**
+     * @dataProvider provideInvalidNestedCitationsDiscardAnswerCases
+     */
+    public function testInvalidNestedCitationsDiscardAnswer(string $citations): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":' . $citations . '}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('', $result['answer']);
+        self::assertSame([], $result['citations']);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function provideInvalidNestedCitationsDiscardAnswerCases(): iterable
+    {
+        return [
+            'unknown source' => ['[[99]]'],
+            'zero and negative' => ['[[0],[-1]]'],
+            'nested string' => ['[["1"]]'],
+            'nested float' => ['[[1.0]]'],
+            'nested null and bool' => ['[[null,true]]'],
+            'nested object' => ['[[{"number":1}]]'],
+            'object in list' => ['[{"number":1}]'],
+            'numeric-key object in list' => ['[{"0":1}]'],
+            'nested numeric-key object' => ['[[{"0":1}]]'],
+            'list inside object' => ['[{"items":[1]}]'],
+            'empty nested array' => ['[[]]'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideTopLevelCitationsObjectIsRejectedCases
+     */
+    public function testTopLevelCitationsObjectIsRejected(string $citations): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":' . $citations . '}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('', $result['answer']);
+        self::assertSame([], $result['citations']);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function provideTopLevelCitationsObjectIsRejectedCases(): iterable
+    {
+        return [
+            'named key' => ['{"number":1}'],
+            'numeric key' => ['{"0":1}'],
+            'sequential numeric keys' => ['{"0":1,"1":2}'],
+            'object holding a list' => ['{"0":[1]}'],
+        ];
+    }
+
+    public function testObjectsAreIgnoredBesideValidCitations(): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":[{"0":2},[1],{"number":2}]}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('PostgreSQL', $result['answer']);
+        self::assertSame([1], $result['citations']);
+    }
+
+    /**
+     * @dataProvider provideStringCitationsRemainRejectedCases
+     */
+    public function testStringCitationsRemainRejected(string $citations): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":' . $citations . '}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('', $result['answer']);
+        self::assertSame([], $result['citations']);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function provideStringCitationsRemainRejectedCases(): iterable
+    {
+        return [
+            'digit string' => ['["1"]'],
+            'bracketed string' => ['["[1]"]'],
+            'scalar string' => ['"1"'],
+            'scalar integer' => ['1'],
+        ];
+    }
+
+    public function testPromptRequestsFlatIntegerCitations(): void
+    {
+        $provider = self::provider('{"answer":"PostgreSQL","citations":[1]}');
+        (new AnswerService($provider, []))->answer('What database does Project Atlas use?', self::atlasSources());
+
+        self::assertNotNull($provider->prompt);
+        self::assertStringContainsString('"citations":[1]', $provider->prompt->getSystemInstruction());
+        self::assertStringContainsString('never nest arrays such as [[1]]', $provider->prompt->getSystemInstruction());
+    }
+
+    /** @return CompletionProviderInterface&object{prompt: ?EmailPrompt} */
+    private static function provider(string $response): CompletionProviderInterface
+    {
+        return new class($response) implements CompletionProviderInterface {
+            public ?EmailPrompt $prompt = null;
+            private string $response;
+
+            public function __construct(string $response)
+            {
+                $this->response = $response;
+            }
+
+            public function complete(EmailPrompt $prompt, array $config): string
+            {
+                $this->prompt = $prompt;
+
+                return $this->response;
+            }
+        };
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private static function atlasSources(): array
+    {
+        return [
+            ['number' => 1, 'subject' => 'Project Atlas', 'filename' => '', 'excerpt' => 'The team decided to use PostgreSQL.'],
+            ['number' => 2, 'subject' => 'Project Atlas', 'filename' => '', 'excerpt' => 'Atlas will run on PostgreSQL 16.'],
+        ];
+    }
 }
