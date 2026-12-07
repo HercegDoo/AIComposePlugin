@@ -6,5 +6,13 @@
 config.inc.php
 /deploy/ask-mail/.env
 /deploy/ask-mail/*.sqlite3
+# Local Dovecot test credentials, password hashes, CA and TLS keys
+/deploy/ask-mail/dovecot/auth/
+/deploy/ask-mail/dovecot/secrets/
+/deploy/ask-mail/dovecot/pki/
 **/__pycache__/
 *.pyc
+
+# Local Roundcube credentials and secrets
+/deploy/ask-mail/roundcube/secrets/
+/deploy/ask-mail/roundcube/roundcube.env
