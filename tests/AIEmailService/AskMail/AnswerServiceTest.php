@@ -236,6 +236,7 @@ final class AnswerServiceTest extends TestCase
         self::assertStringContainsString('Cite only the emails that directly support the answer.', $system);
         self::assertStringContainsString('return {"answer":"","citations":[]}', $system);
         self::assertStringContainsString('the earlier agreement still stands', $system);
+        self::assertStringContainsString('answer briefly for each one', $system);
         self::assertStringContainsString("\n\nEmails:\n[1] Project Atlas", $provider->prompt->getUserInstruction());
         self::assertStringNotContainsString('Excerpts:', $provider->prompt->getUserInstruction());
     }

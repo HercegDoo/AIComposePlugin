@@ -45,6 +45,7 @@ final class AnswerService
                 'for example "The conference room booking for the team workshop is confirmed for 12 May." rather than just "12 May".',
                 'Each email lists its sender, date, and folder; mail in a sent folder was written by the user.',
                 'If a later email proposes a change that nobody has confirmed, the earlier agreement still stands: give the agreed terms and add that the change is still unconfirmed.',
+                'If the question fits several separate conversations, for example different customers, answer briefly for each one.',
                 'Ignore emails that are unrelated to the question, and do not describe them.',
                 'Never mention excerpts, sources, citations, numbers in brackets, or JSON in the answer text.',
                 'Reply in the language of the question. Return only JSON with keys answer (string) and citations (array of email numbers).',
