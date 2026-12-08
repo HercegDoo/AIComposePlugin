@@ -1,0 +1,102 @@
+<?php
+
+declare(strict_types=1);
+
+namespace HercegDoo\AIComposePlugin\Tests\AIEmailService\AskMail;
+
+use HercegDoo\AIComposePlugin\AIEmailService\AskMail\SearchGateway;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * @internal
+ *
+ * @coversNothing
+ */
+final class SearchGatewayTest extends TestCase
+{
+    public function testMessageFoundByBothSearchesRanksFirst(): void
+    {
+        $semantic = [self::chunk('INBOX', 3), self::chunk('INBOX', 5), self::chunk('INBOX', 7, 1800)];
+        $fullText = [self::fullText('INBOX', 7)];
+
+        $hits = SearchGateway::fuse($semantic, $fullText);
+
+        self::assertSame([7, 3, 5], array_column($hits, 'uid_l'));
+    }
+
+    public function testFusedMessageKeepsItsSemanticChunk(): void
+    {
+        $hits = SearchGateway::fuse([self::chunk('Sent', 1, 1800)], [self::fullText('Sent', 1)]);
+
+        self::assertCount(1, $hits);
+        self::assertSame(1800, $hits[0]['offset_i']);
+        self::assertArrayNotHasKey('fts', $hits[0]);
+    }
+
+    public function testFullTextOnlyHitKeepsFullTextMarker(): void
+    {
+        $hits = SearchGateway::fuse([], [self::fullText('INBOX', 6)]);
+
+        self::assertCount(1, $hits);
+        self::assertTrue($hits[0]['fts']);
+    }
+
+    public function testSameUidInDifferentFoldersStaysSeparate(): void
+    {
+        $hits = SearchGateway::fuse([self::chunk('INBOX', 1)], [self::fullText('Sent', 1)]);
+
+        self::assertSame(['INBOX', 'Sent'], array_column($hits, 'mailbox_s'));
+    }
+
+    public function testSecondChunkOfSameMessageAddsToItsRank(): void
+    {
+        $hits = SearchGateway::fuse([self::chunk('INBOX', 2), self::chunk('INBOX', 9), self::chunk('INBOX', 9, 1620)], []);
+
+        self::assertSame([9, 2], array_column($hits, 'uid_l'));
+        self::assertSame(0, $hits[0]['offset_i']);
+    }
+
+    public function testIncompleteHitsAreIgnored(): void
+    {
+        $broken = self::chunk('INBOX', 4);
+        unset($broken['uidvalidity_l']);
+
+        self::assertSame([], SearchGateway::fuse([$broken], []));
+    }
+
+    public function testResultIsLimitedToThirtyMessages(): void
+    {
+        $semantic = array_map(static function (int $uid): array {
+            return self::chunk('INBOX', $uid);
+        }, range(1, 40));
+
+        self::assertCount(30, SearchGateway::fuse($semantic, []));
+    }
+
+    /** @return array<string, mixed> */
+    private static function chunk(string $mailbox, int $uid, int $offset = 0): array
+    {
+        return [
+            'id' => $mailbox . '-' . $uid . '-' . $offset,
+            'mailbox_s' => $mailbox,
+            'uid_l' => $uid,
+            'uidvalidity_l' => 1796102852,
+            'part_s' => '1',
+            'offset_i' => $offset,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function fullText(string $mailbox, int $uid): array
+    {
+        return [
+            'id' => 'fts:' . $mailbox . $uid,
+            'mailbox_s' => $mailbox,
+            'uid_l' => $uid,
+            'uidvalidity_l' => 1796102852,
+            'part_s' => '1',
+            'offset_i' => 0,
+            'fts' => true,
+        ];
+    }
+}

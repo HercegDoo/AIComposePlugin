@@ -33,8 +33,7 @@ final class SearchGateway
      */
     public function search(int $owner, string $question, array $fullTextHits = []): array
     {
-        $ranked = [];
-        self::mergeRanks($ranked, $fullTextHits, 1.0);
+        $semantic = [];
         $mode = $fullTextHits === [] ? 'empty' : 'lexical';
 
         try {
@@ -46,17 +45,42 @@ final class SearchGateway
                 'fl' => 'id,mailbox_s,uid_l,uidvalidity_l,part_s,offset_i',
                 'wt' => 'json',
             ]);
-            self::mergeRanks($ranked, $semantic, 1.1);
             $mode = $fullTextHits === [] ? 'semantic' : 'hybrid';
         } catch (\Throwable $error) {
             // The user's indexed terms still give a useful answer if Ollama is offline.
         }
 
+        return ['hits' => self::fuse($semantic, $fullTextHits), 'mode' => $mode];
+    }
+
+    /**
+     * Combines semantic and full-text hits with reciprocal rank fusion, one entry per
+     * message, so a message found by both searches ranks above one found by either.
+     * A message keeps its best semantic chunk as the excerpt position when it has one.
+     *
+     * @param array<int, array<string, mixed>> $semantic
+     * @param array<int, array<string, mixed>> $fullText
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function fuse(array $semantic, array $fullText): array
+    {
+        $ranked = [];
+        foreach ([$semantic, $fullText] as $docs) {
+            foreach (array_values($docs) as $position => $doc) {
+                if (!isset($doc['mailbox_s'], $doc['uid_l'], $doc['uidvalidity_l'], $doc['part_s'], $doc['offset_i'])) {
+                    continue;
+                }
+                $key = $doc['mailbox_s'] . "\0" . $doc['uidvalidity_l'] . "\0" . $doc['uid_l'];
+                $ranked[$key] ??= $doc + ['rank' => 0.0];
+                $ranked[$key]['rank'] += 1 / (60 + $position + 1);
+            }
+        }
         uasort($ranked, static function (array $left, array $right): int {
             return $right['rank'] <=> $left['rank'];
         });
 
-        return ['hits' => array_values(\array_slice($ranked, 0, 30)), 'mode' => $mode];
+        return array_values(\array_slice($ranked, 0, 30));
     }
 
     /** @return array{indexed: int, skipped: int, estimated: int, complete: bool, error: string} */
@@ -182,23 +206,5 @@ final class SearchGateway
     private static function integerValue($value): int
     {
         return \is_int($value) || (\is_string($value) && ctype_digit($value)) ? (int) $value : 0;
-    }
-
-    /**
-     * @param array<string, array<string, mixed>> $ranked
-     * @param array<int, array<string, mixed>>    $docs
-     */
-    private static function mergeRanks(array &$ranked, array $docs, float $weight): void
-    {
-        foreach ($docs as $position => $doc) {
-            $id = $doc['id'] ?? null;
-            if (!\is_string($id) || !isset($doc['mailbox_s'], $doc['uid_l'], $doc['uidvalidity_l'], $doc['part_s'], $doc['offset_i'])) {
-                continue;
-            }
-            if (!isset($ranked[$id])) {
-                $ranked[$id] = $doc + ['rank' => 0.0];
-            }
-            $ranked[$id]['rank'] += $weight / (60 + $position + 1);
-        }
     }
 }
