@@ -42,6 +42,20 @@ final class SourceResolverTest extends TestCase
         ]], $sources);
     }
 
+    public function testResolveStopsAtTheGivenLimit(): void
+    {
+        $storage = new SourceResolverStorage(['INBOX' => 7]);
+        $resolver = $this->resolver($storage, function (): \rcube_message {
+            return $this->message('Subject', 'Body text.');
+        });
+        $hits = array_map(function (int $uid): array {
+            return $this->hit(['uid_l' => $uid]);
+        }, range(1, 10));
+
+        self::assertCount(5, $resolver->resolve($hits));
+        self::assertCount(8, $resolver->resolve($hits, '', 8));
+    }
+
     public function testDigitOnlyStringUidIsAccepted(): void
     {
         $storage = new SourceResolverStorage(['INBOX' => 7]);

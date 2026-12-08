@@ -38,7 +38,7 @@ final class SourceResolver
      *
      * @return array<int, array<string, mixed>>
      */
-    public function resolve(array $hits, string $question = ''): array
+    public function resolve(array $hits, string $question = '', int $limit = 5): array
     {
         $sources = [];
         $perMessage = [];
@@ -46,7 +46,7 @@ final class SourceResolver
         $messages = [];
         $texts = [];
         foreach ($hits as $hit) {
-            if (\count($sources) >= 5) {
+            if (\count($sources) >= $limit) {
                 break;
             }
             $folder = $hit['mailbox_s'] ?? null;
