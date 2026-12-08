@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HercegDoo\AIComposePlugin\Tasks;
 
+use HercegDoo\AIComposePlugin\AIEmailService\AskMail\SearchGateway;
 use HercegDoo\AIComposePlugin\AIEmailService\Settings;
 use HercegDoo\AIComposePlugin\AIEmailService\Summary\MessageTextExtractor;
 use HercegDoo\AIComposePlugin\AIEmailService\Summary\SummaryDisplayPreferences;
@@ -303,7 +304,11 @@ class MailTask extends AbstractTask
 
     private function askMailEnabled(): bool
     {
-        return \rcmail::get_instance()->config->get('aiAskMailEnabled', false) === true;
+        $config = \rcmail::get_instance()->config;
+        $askMailConfig = $config->get('aiAskMailConfig', []);
+
+        return $config->get('aiAskMailEnabled', false) === true
+            && \is_array($askMailConfig) && SearchGateway::isConfigured($askMailConfig);
     }
 
     private function translationEnabled(): bool

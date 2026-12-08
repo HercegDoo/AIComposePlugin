@@ -73,6 +73,43 @@ final class SearchGatewayTest extends TestCase
         self::assertCount(30, SearchGateway::fuse($semantic, []));
     }
 
+    /**
+     * @dataProvider provideIsConfiguredCases
+     *
+     * @param array<string, mixed> $config
+     */
+    public function testIsConfigured(array $config, bool $expected): void
+    {
+        self::assertSame($expected, SearchGateway::isConfigured($config));
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, bool}> */
+    public static function provideIsConfiguredCases(): iterable
+    {
+        $valid = ['solrUrl' => 'http://solr:8983/solr/mail', 'ollamaUrl' => 'http://ollama:11434'];
+
+        yield 'valid with default model' => [$valid, true];
+
+        yield 'empty Solr URL' => [['solrUrl' => ''] + $valid, false];
+
+        yield 'missing Ollama URL' => [['solrUrl' => $valid['solrUrl']], false];
+
+        yield 'unsupported scheme' => [['ollamaUrl' => 'file:///tmp/ollama'] + $valid, false];
+
+        yield 'empty embedding model' => [$valid + ['embeddingModel' => ''], false];
+
+        yield 'non-string URL' => [['solrUrl' => ['http://solr']] + $valid, false];
+
+        yield 'empty configuration' => [[], false];
+    }
+
+    public function testConstructorRejectsMissingConfiguration(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        new SearchGateway(['solrUrl' => '']);
+    }
+
     /** @return array<string, mixed> */
     private static function chunk(string $mailbox, int $uid, int $offset = 0): array
     {

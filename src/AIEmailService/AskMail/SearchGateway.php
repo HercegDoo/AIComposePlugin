@@ -20,10 +20,17 @@ final class SearchGateway
         $this->model = self::stringOption($config, 'embeddingModel', 'qwen3-embedding:0.6b');
         $this->username = self::stringOption($config, 'solrUser');
         $this->password = self::stringOption($config, 'solrPassword');
-        if (!self::validUrl($this->solrUrl) || !self::validUrl($this->ollamaUrl)
-            || $this->model === '') {
+        if (!self::isConfigured($config)) {
             throw new \InvalidArgumentException('Ask Mail search is not configured');
         }
+    }
+
+    /** @param array<string, mixed> $config */
+    public static function isConfigured(array $config): bool
+    {
+        return self::validUrl(rtrim(self::stringOption($config, 'solrUrl'), '/'))
+            && self::validUrl(rtrim(self::stringOption($config, 'ollamaUrl'), '/'))
+            && self::stringOption($config, 'embeddingModel', 'qwen3-embedding:0.6b') !== '';
     }
 
     /**
