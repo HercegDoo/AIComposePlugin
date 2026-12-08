@@ -14,6 +14,9 @@ use HercegDoo\AIComposePlugin\AIEmailService\Summary\SummaryProviderFactory;
 
 final class AskMailAction extends AbstractAction
 {
+    /** Mails given to the answer model; room for a few short conversations. */
+    private const MAX_SOURCES = 8;
+
     protected function handler(): void
     {
         header('Content-Type: application/json; charset=UTF-8');
@@ -32,7 +35,8 @@ final class AskMailAction extends AbstractAction
             }
             $search = new SearchGateway($config);
             $owner = (int) $this->rcmail->user->ID;
-            $fullTextHits = (new RoundcubeFtsSearch($this->rcmail))->search($question);
+            $fullText = new RoundcubeFtsSearch($this->rcmail);
+            $fullTextHits = $fullText->search($question);
             $matches = $search->search($owner, $question, $fullTextHits);
             try {
                 $progress = $search->progress($owner);
@@ -44,7 +48,7 @@ final class AskMailAction extends AbstractAction
                 \is_string($config['tikaUrl'] ?? null) ? $config['tikaUrl'] : '',
                 \is_int($config['maxMessageBytes'] ?? null) ? $config['maxMessageBytes'] : 31457280,
                 \is_int($config['maxAttachmentBytes'] ?? null) ? $config['maxAttachmentBytes'] : 20971520
-            ))->resolve($matches['hits'], $question);
+            ))->resolve($fullText->withConversations($matches['hits'], self::MAX_SOURCES), $question, self::MAX_SOURCES);
             if ($sources === []) {
                 echo json_encode(['status' => 'empty', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
 
