@@ -33,6 +33,7 @@ final class SourceResolverTest extends TestCase
         self::assertSame([[
             'number' => 1,
             'subject' => 'Live subject',
+            'from' => 'Mira Lindqvist <mira@example.com>',
             'date' => 'Mon, 1 Dec 2026 10:00:00 +0000',
             'mailbox' => 'INBOX',
             'uid' => '42',
@@ -411,7 +412,9 @@ final class SourceResolverTest extends TestCase
         $message->subject = $subject;
         $message->mime_parts = ['1' => (object) ['mimetype' => 'text/plain']];
         $message->method('get_part_body')->willReturn($body);
-        $message->method('get_header')->willReturn('Mon, 1 Dec 2026 10:00:00 +0000');
+        $message->method('get_header')->willReturnCallback(static function (string $name): string {
+            return $name === 'from' ? 'Mira Lindqvist <mira@example.com>' : 'Mon, 1 Dec 2026 10:00:00 +0000';
+        });
 
         return $message;
     }

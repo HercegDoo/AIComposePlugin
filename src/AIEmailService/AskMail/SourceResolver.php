@@ -105,6 +105,7 @@ final class SourceResolver
                 $sources[] = [
                     'number' => \count($sources) + 1,
                     'subject' => trim($message->subject) ?: '(no subject)',
+                    'from' => trim((string) $message->get_header('from')),
                     'date' => (string) $message->get_header('date'),
                     'mailbox' => $folder,
                     'uid' => (string) $uid,

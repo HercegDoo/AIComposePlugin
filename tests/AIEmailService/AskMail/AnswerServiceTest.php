@@ -202,6 +202,37 @@ final class AnswerServiceTest extends TestCase
         self::assertStringContainsString('never nest arrays such as [[1]]', $provider->prompt->getSystemInstruction());
     }
 
+    public function testPromptGivesSenderDateAndFolderOfEachSource(): void
+    {
+        $provider = self::provider('{"answer":"1350 EUR","citations":[1]}');
+        (new AnswerService($provider, []))->answer('What did we offer?', [[
+            'number' => 1,
+            'subject' => 'Re: Offer',
+            'from' => "Alice\n<alice@example.com>",
+            'date' => 'Tue, 17 Nov 2026 14:30:00 +0100',
+            'mailbox' => 'Sent',
+            'filename' => '',
+            'excerpt' => 'Our offer is 1350 EUR.',
+        ]]);
+
+        self::assertNotNull($provider->prompt);
+        self::assertStringContainsString(
+            "[1] Re: Offer\nFrom: Alice <alice@example.com> | Date: Tue, 17 Nov 2026 14:30:00 +0100 | Folder: Sent\nOur offer is 1350 EUR.",
+            $provider->prompt->getUserInstruction()
+        );
+        self::assertStringContainsString('written by the user', $provider->prompt->getSystemInstruction());
+        self::assertStringContainsString('still unconfirmed', $provider->prompt->getSystemInstruction());
+    }
+
+    public function testSourceWithoutMetadataKeepsPlainHeading(): void
+    {
+        $provider = self::provider('{"answer":"PostgreSQL","citations":[1]}');
+        (new AnswerService($provider, []))->answer('What database does Project Atlas use?', self::atlasSources());
+
+        self::assertNotNull($provider->prompt);
+        self::assertStringContainsString("[1] Project Atlas\nThe team decided", $provider->prompt->getUserInstruction());
+    }
+
     /** @return CompletionProviderInterface&object{prompt: ?EmailPrompt} */
     private static function provider(string $response): CompletionProviderInterface
     {
