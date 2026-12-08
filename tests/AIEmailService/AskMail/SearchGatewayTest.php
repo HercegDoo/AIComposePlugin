@@ -73,6 +73,24 @@ final class SearchGatewayTest extends TestCase
         self::assertCount(30, SearchGateway::fuse($semantic, []));
     }
 
+    public function testOnlySemanticHitsReachingMinimumScoreAreRelevant(): void
+    {
+        $hits = [
+            ['uid_l' => 1, 'score' => 0.76],
+            ['uid_l' => 2, 'score' => 0.7],
+            ['uid_l' => 3, 'score' => 0.69],
+            ['uid_l' => 4],
+            ['uid_l' => 5, 'score' => '0.9'],
+        ];
+
+        self::assertSame([1, 2], array_column(SearchGateway::relevant($hits, 0.7), 'uid_l'));
+    }
+
+    public function testNoSemanticHitIsRelevantWhenAllScoresAreLow(): void
+    {
+        self::assertSame([], SearchGateway::relevant([['uid_l' => 1, 'score' => 0.69]], SearchGateway::DEFAULT_MIN_SCORE));
+    }
+
     /**
      * @dataProvider provideIsConfiguredCases
      *

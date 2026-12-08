@@ -6,11 +6,15 @@ namespace HercegDoo\AIComposePlugin\AIEmailService\AskMail;
 
 final class SearchGateway
 {
+    /** Solr's vector score (0 to 1) a semantic-only match needs to count as relevant. */
+    public const DEFAULT_MIN_SCORE = 0.7;
+
     private string $solrUrl;
     private string $ollamaUrl;
     private string $model;
     private string $username;
     private string $password;
+    private float $minScore;
 
     /** @param array<string, mixed> $config */
     public function __construct(array $config)
@@ -20,6 +24,10 @@ final class SearchGateway
         $this->model = self::stringOption($config, 'embeddingModel', 'qwen3-embedding:0.6b');
         $this->username = self::stringOption($config, 'solrUser');
         $this->password = self::stringOption($config, 'solrPassword');
+        $minScore = $config['minScore'] ?? null;
+        $this->minScore = (\is_int($minScore) || \is_float($minScore)) && $minScore >= 0 && $minScore <= 1
+            ? (float) $minScore
+            : self::DEFAULT_MIN_SCORE;
         if (!self::isConfigured($config)) {
             throw new \InvalidArgumentException('Ask Mail search is not configured');
         }
@@ -49,15 +57,33 @@ final class SearchGateway
                 'q' => '{!knn f=vector topK=40}' . json_encode($vector, \JSON_THROW_ON_ERROR),
                 'fq' => 'kind_s:chunk AND owner_i:' . $owner,
                 'rows' => '40',
-                'fl' => 'id,mailbox_s,uid_l,uidvalidity_l,part_s,offset_i',
+                'fl' => 'id,mailbox_s,uid_l,uidvalidity_l,part_s,offset_i,score',
                 'wt' => 'json',
             ]);
+            $semantic = self::relevant($semantic, $this->minScore);
             $mode = $fullTextHits === [] ? 'semantic' : 'hybrid';
         } catch (\Throwable $error) {
             // The user's indexed terms still give a useful answer if Ollama is offline.
         }
 
         return ['hits' => self::fuse($semantic, $fullTextHits), 'mode' => $mode];
+    }
+
+    /**
+     * Keeps semantic hits whose vector score reaches $minScore. Nearest-neighbour search
+     * always returns the closest chunks, even when none of them is about the question.
+     *
+     * @param array<int, array<string, mixed>> $hits
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function relevant(array $hits, float $minScore): array
+    {
+        return array_values(array_filter($hits, static function (array $hit) use ($minScore): bool {
+            $score = $hit['score'] ?? null;
+
+            return (\is_int($score) || \is_float($score)) && $score >= $minScore;
+        }));
     }
 
     /**

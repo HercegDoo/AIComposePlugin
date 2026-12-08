@@ -53,7 +53,20 @@ final class AskMailAction extends AbstractAction
             try {
                 [$provider, $providerConfig] = (new SummaryProviderFactory())->create($this->rcmail->config);
                 $answer = (new AnswerService($provider, $providerConfig))->answer($question, $sources);
-                echo json_encode(['status' => 'success', 'sources' => $sources, 'progress' => $progress, 'mode' => $matches['mode']] + $answer);
+                if ($answer['answer'] === '') {
+                    echo json_encode(['status' => 'empty', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
+
+                    return;
+                }
+                $cited = AnswerService::citedSources($sources, $answer['citations']);
+                echo json_encode([
+                    'status' => 'success',
+                    'answer' => $answer['answer'],
+                    'citations' => $cited['citations'],
+                    'sources' => $cited['sources'],
+                    'progress' => $progress,
+                    'mode' => $matches['mode'],
+                ]);
             } catch (\Throwable $error) {
                 error_log('AIComposePlugin Ask Mail answer failed: ' . \get_class($error));
                 echo json_encode(['status' => 'sources', 'sources' => $sources, 'progress' => $progress, 'mode' => $matches['mode']]);

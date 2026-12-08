@@ -92,6 +92,10 @@ $config['aiAskMailConfig'] = [
     'solrUrl' => 'http://127.0.0.1:8983/solr/aicompose_mail_vectors',
     'ollamaUrl' => 'http://127.0.0.1:11434',
     'embeddingModel' => 'qwen3-embedding:0.6b',
+    // Vector score (0 to 1) a meaning-only match needs to be shown or sent to the answer
+    // model. Keyword matches are always kept. Lower it if relevant mail is missing,
+    // raise it if unrelated mail appears; it depends on the embedding model.
+    'minScore' => 0.7,
     'tikaUrl' => 'http://127.0.0.1:9998',
     'maxMessageBytes' => 31457280, // Match AIC_MAX_MESSAGE_BYTES in the worker.
     'maxAttachmentBytes' => 20971520, // Match AIC_MAX_ATTACHMENT_BYTES in the worker.

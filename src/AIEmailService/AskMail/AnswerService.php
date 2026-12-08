@@ -80,6 +80,35 @@ final class AnswerService
         return ['answer' => $citations !== [] ? $answer : '', 'citations' => $citations];
     }
 
+    /**
+     * Keeps only the cited sources, numbered 1..n in their original order, and maps the
+     * citations to the new numbers so the answer is shown with the mails it relies on.
+     *
+     * @param array<int, array<string, mixed>> $sources
+     * @param array<int, int>                  $citations
+     *
+     * @return array{sources: array<int, array<string, mixed>>, citations: array<int, int>}
+     */
+    public static function citedSources(array $sources, array $citations): array
+    {
+        $kept = [];
+        $numbers = [];
+        foreach ($sources as $source) {
+            if (\in_array($source['number'] ?? null, $citations, true)) {
+                $numbers[$source['number']] = \count($kept) + 1;
+                $kept[] = ['number' => \count($kept) + 1] + $source;
+            }
+        }
+        $renumbered = [];
+        foreach ($citations as $citation) {
+            if (isset($numbers[$citation])) {
+                $renumbered[] = $numbers[$citation];
+            }
+        }
+
+        return ['sources' => $kept, 'citations' => $renumbered];
+    }
+
     /** @param array<string, mixed> $source */
     private static function metadataLine(array $source): string
     {

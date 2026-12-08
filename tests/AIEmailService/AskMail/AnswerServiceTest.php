@@ -249,6 +249,32 @@ final class AnswerServiceTest extends TestCase
         self::assertStringContainsString("[1] Project Atlas\nThe team decided", $provider->prompt->getUserInstruction());
     }
 
+    public function testCitedSourcesKeepsOnlyCitedMailsAndRenumbersThem(): void
+    {
+        $sources = [
+            ['number' => 1, 'subject' => 'Offer request'],
+            ['number' => 2, 'subject' => 'Unrelated'],
+            ['number' => 3, 'subject' => 'Agreement'],
+            ['number' => 4, 'subject' => 'Our offer'],
+        ];
+
+        $cited = AnswerService::citedSources($sources, [4, 3]);
+
+        self::assertSame([
+            ['number' => 1, 'subject' => 'Agreement'],
+            ['number' => 2, 'subject' => 'Our offer'],
+        ], $cited['sources']);
+        self::assertSame([2, 1], $cited['citations']);
+    }
+
+    public function testCitedSourcesIsEmptyWithoutCitations(): void
+    {
+        self::assertSame(
+            ['sources' => [], 'citations' => []],
+            AnswerService::citedSources([['number' => 1, 'subject' => 'Unrelated']], [])
+        );
+    }
+
     /** @return CompletionProviderInterface&object{prompt: ?EmailPrompt} */
     private static function provider(string $response): CompletionProviderInterface
     {
