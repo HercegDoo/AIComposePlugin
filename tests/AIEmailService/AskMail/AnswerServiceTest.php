@@ -224,6 +224,22 @@ final class AnswerServiceTest extends TestCase
         self::assertStringContainsString('still unconfirmed', $provider->prompt->getSystemInstruction());
     }
 
+    public function testPromptAsksForNaturalSentencesWithoutRetrievalTerms(): void
+    {
+        $provider = self::provider('{"answer":"PostgreSQL","citations":[1]}');
+        (new AnswerService($provider, []))->answer('What database does Project Atlas use?', self::atlasSources());
+
+        self::assertNotNull($provider->prompt);
+        $system = $provider->prompt->getSystemInstruction();
+        self::assertStringContainsString('complete sentences', $system);
+        self::assertStringContainsString('Never mention excerpts, sources, citations', $system);
+        self::assertStringContainsString('Cite only the emails that directly support the answer.', $system);
+        self::assertStringContainsString('return {"answer":"","citations":[]}', $system);
+        self::assertStringContainsString('the earlier agreement still stands', $system);
+        self::assertStringContainsString("\n\nEmails:\n[1] Project Atlas", $provider->prompt->getUserInstruction());
+        self::assertStringNotContainsString('Excerpts:', $provider->prompt->getUserInstruction());
+    }
+
     public function testSourceWithoutMetadataKeepsPlainHeading(): void
     {
         $provider = self::provider('{"answer":"PostgreSQL","citations":[1]}');
