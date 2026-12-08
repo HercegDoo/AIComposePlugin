@@ -16,3 +16,6 @@ config.inc.php
 # Local Roundcube credentials and secrets
 /deploy/ask-mail/roundcube/secrets/
 /deploy/ask-mail/roundcube/roundcube.env
+
+# Local compose additions (fixed indexer IP, Dovecot CA mount)
+/deploy/ask-mail/compose.override.yaml
