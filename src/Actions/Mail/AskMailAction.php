@@ -54,7 +54,16 @@ final class AskMailAction extends AbstractAction
 
                 return;
             }
-            $ordered = AnswerService::chronological($sources);
+            $ownAddresses = array_values(array_filter(
+                array_column($this->rcmail->user->list_emails(), 'email'),
+                static fn ($email): bool => \is_string($email) && $email !== ''
+            ));
+            $sentFolder = $this->rcmail->config->get('sent_mbox', '');
+            $ordered = AnswerService::markConversations(
+                AnswerService::chronological($sources),
+                $ownAddresses,
+                \is_string($sentFolder) ? $sentFolder : ''
+            );
             $names = AnswerService::questionNames($question, $ordered);
             if ($names['names'] !== [] && \count($names['missing']) === \count($names['names'])) {
                 // Every name the question asks about is absent from the mails: an answer could only be a guess.

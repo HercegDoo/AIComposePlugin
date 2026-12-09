@@ -14,6 +14,12 @@ final class AnswerService
         'september', 'october', 'november', 'december', 'monday', 'tuesday', 'wednesday', 'thursday',
         'friday', 'saturday', 'sunday', 'christmas', 'easter', 'new', 'year'];
 
+    private const STATUS_LINES = [
+        'later' => 'A later email in this conversation follows.',
+        'latest' => 'Newest email in this conversation.',
+        'unanswered' => 'Newest email in this conversation, written by you, with no reply among these emails: what it proposes or asks is not agreed yet.',
+    ];
+
     private CompletionProviderInterface $provider;
 
     /** @var array<string, mixed> */
@@ -55,6 +61,7 @@ final class AnswerService
                 'When a later email proposes a change, check the replies: if the other side accepts it, for example "the new date works for us", the change is the new agreement;',
                 'if nobody has accepted it, the earlier agreement still stands and the change is still unconfirmed.',
                 'A reply can accept one part of a change and leave another part open; then give each part separately.',
+                'An email whose status says "not agreed yet" is only your proposal or question: say it is still waiting for a reply, and treat the earlier agreement as the current one.',
                 'If the question fits several separate conversations, for example different customers, answer briefly for each one.',
                 'Ignore emails that are unrelated to the question, and do not describe them.',
                 'Never mention excerpts, sources, citations, numbers in brackets, or JSON in the answer text.',
@@ -128,7 +135,8 @@ final class AnswerService
         foreach ($sources as $source) {
             if (\in_array($source['number'] ?? null, $citations, true)) {
                 $numbers[$source['number']] = \count($kept) + 1;
-                $kept[] = ['number' => \count($kept) + 1] + $source;
+                // Prompt-only markers from markConversations() are not sent to the browser.
+                $kept[] = ['number' => \count($kept) + 1] + array_diff_key($source, ['byUser' => true, 'status' => true, 'conversation' => true]);
             }
         }
         $renumbered = [];
@@ -176,6 +184,37 @@ final class AnswerService
         return ['names' => array_values($names), 'missing' => $missing];
     }
 
+    /**
+     * Marks which mails the user wrote and where each conversation stands, so the model does
+     * not have to work it out: the newest mail of a conversation that the user wrote, with no
+     * later reply among the sources, is only a proposal or question. Expects chronological sources.
+     *
+     * @param array<int, array<string, mixed>> $sources
+     * @param array<int, string>               $ownAddresses
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function markConversations(array $sources, array $ownAddresses, string $sentFolder): array
+    {
+        $own = array_map(static fn (string $address): string => mb_strtolower(trim($address), 'UTF-8'), $ownAddresses);
+        $newest = [];
+        foreach ($sources as $index => $source) {
+            $from = \is_string($source['from'] ?? null) ? $source['from'] : '';
+            $address = preg_match('/<([^>]+)>/', $from, $match) === 1 ? $match[1] : $from;
+            $sources[$index]['byUser'] = ($sentFolder !== '' && ($source['mailbox'] ?? null) === $sentFolder)
+                || \in_array(mb_strtolower(trim($address), 'UTF-8'), $own, true);
+            $conversation = mb_strtolower(RoundcubeFtsSearch::baseSubject(\is_string($source['subject'] ?? null) ? $source['subject'] : ''), 'UTF-8');
+            $sources[$index]['conversation'] = $conversation;
+            $newest[$conversation] = $index;
+        }
+        foreach ($sources as $index => $source) {
+            $sources[$index]['status'] = $newest[$source['conversation']] !== $index ? 'later'
+                : ($source['byUser'] === true ? 'unanswered' : 'latest');
+        }
+
+        return $sources;
+    }
+
     /** @param array<string, mixed> $source */
     private static function metadataLine(array $source): string
     {
@@ -186,8 +225,12 @@ final class AnswerService
                 $fields[] = $label . ': ' . $value;
             }
         }
+        if (($source['byUser'] ?? false) === true) {
+            $fields[] = 'Written by: you';
+        }
+        $status = \is_string($source['status'] ?? null) ? (self::STATUS_LINES[$source['status']] ?? '') : '';
 
-        return $fields === [] ? '' : "\n" . implode(' | ', $fields);
+        return ($fields === [] ? '' : "\n" . implode(' | ', $fields)) . ($status === '' ? '' : "\nStatus: " . $status);
     }
 
     /**

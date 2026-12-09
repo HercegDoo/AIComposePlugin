@@ -315,6 +315,64 @@ final class AnswerServiceTest extends TestCase
         );
     }
 
+    public function testMarkConversationsFlagsUnansweredOwnProposal(): void
+    {
+        $sources = AnswerService::markConversations([
+            ['subject' => 'Chairs', 'from' => 'Petra <petra@example.com>', 'mailbox' => 'INBOX'],
+            ['subject' => 'RE: Chairs', 'from' => 'Alice <alice@example.com>', 'mailbox' => 'Sent'],
+            ['subject' => 'Production delay', 'from' => 'Henrik <henrik@example.com>', 'mailbox' => 'INBOX'],
+        ], [], 'Sent');
+
+        self::assertSame([false, true, false], array_column($sources, 'byUser'));
+        self::assertSame(['later', 'unanswered', 'latest'], array_column($sources, 'status'));
+    }
+
+    public function testCitedSourcesDropPromptOnlyMarkers(): void
+    {
+        $sources = AnswerService::markConversations([
+            ['number' => 1, 'subject' => 'Offer', 'from' => 'Alice <alice@example.com>', 'mailbox' => 'Sent'],
+        ], [], 'Sent');
+
+        self::assertSame(
+            [['number' => 1, 'subject' => 'Offer', 'from' => 'Alice <alice@example.com>', 'mailbox' => 'Sent']],
+            AnswerService::citedSources($sources, [1])['sources']
+        );
+    }
+
+    public function testMarkConversationsRecognisesOwnAddressInAnyFolder(): void
+    {
+        $sources = AnswerService::markConversations([
+            ['subject' => 'Offer', 'from' => 'Alice <Alice@Example.com>', 'mailbox' => 'INBOX'],
+            ['subject' => 'Re: Offer', 'from' => 'Petra <petra@example.com>', 'mailbox' => 'INBOX'],
+        ], ['alice@example.com'], '');
+
+        self::assertSame([true, false], array_column($sources, 'byUser'));
+        self::assertSame(['later', 'latest'], array_column($sources, 'status'));
+    }
+
+    public function testPromptShowsAuthorStatusAndMissingNames(): void
+    {
+        $provider = self::provider('{"answer":"The offer is waiting for a reply.","citations":[1]}');
+        $sources = AnswerService::markConversations([[
+            'number' => 1,
+            'subject' => 'Re: Offer',
+            'from' => 'Alice <alice@example.com>',
+            'date' => '',
+            'mailbox' => 'Sent',
+            'filename' => '',
+            'excerpt' => 'Can you accept 900 EUR?',
+        ]], [], 'Sent');
+
+        (new AnswerService($provider, []))->answer('Did Keller and Kestrel accept?', $sources, ['Kestrel']);
+
+        self::assertNotNull($provider->prompt);
+        $user = $provider->prompt->getUserInstruction();
+        self::assertStringContainsString('Folder: Sent | Written by: you', $user);
+        self::assertStringContainsString("\nStatus: Newest email in this conversation, written by you, with no reply among these emails: what it proposes or asks is not agreed yet.\n", $user);
+        self::assertStringContainsString('The emails never mention: Kestrel. Say so instead of guessing.', $user);
+        self::assertStringContainsString('"not agreed yet" is only your proposal or question', $provider->prompt->getSystemInstruction());
+    }
+
     /** @return CompletionProviderInterface&object{prompt: ?EmailPrompt} */
     private static function provider(string $response): CompletionProviderInterface
     {
