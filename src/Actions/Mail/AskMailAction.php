@@ -56,13 +56,14 @@ final class AskMailAction extends AbstractAction
             }
             try {
                 [$provider, $providerConfig] = (new SummaryProviderFactory())->create($this->rcmail->config);
-                $answer = (new AnswerService($provider, $providerConfig))->answer($question, $sources);
+                $ordered = AnswerService::chronological($sources);
+                $answer = (new AnswerService($provider, $providerConfig))->answer($question, $ordered);
                 if ($answer['answer'] === '') {
                     echo json_encode(['status' => 'empty', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
 
                     return;
                 }
-                $cited = AnswerService::citedSources($sources, $answer['citations']);
+                $cited = AnswerService::citedSources($ordered, $answer['citations']);
                 echo json_encode([
                     'status' => 'success',
                     'answer' => $answer['answer'],

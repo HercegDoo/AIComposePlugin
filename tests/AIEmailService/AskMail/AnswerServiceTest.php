@@ -237,6 +237,10 @@ final class AnswerServiceTest extends TestCase
         self::assertStringContainsString('return {"answer":"","citations":[]}', $system);
         self::assertStringContainsString('the earlier agreement still stands', $system);
         self::assertStringContainsString('answer briefly for each one', $system);
+        self::assertStringContainsString('listed from oldest to newest', $system);
+        self::assertStringContainsString('if the other side accepts it', $system);
+        self::assertStringContainsString('accept one part of a change and leave another part open', $system);
+        self::assertStringContainsString('answer that part and say that the emails do not mention the rest', $system);
         self::assertStringContainsString("\n\nEmails:\n[1] Project Atlas", $provider->prompt->getUserInstruction());
         self::assertStringNotContainsString('Excerpts:', $provider->prompt->getUserInstruction());
     }
@@ -248,6 +252,20 @@ final class AnswerServiceTest extends TestCase
 
         self::assertNotNull($provider->prompt);
         self::assertStringContainsString("[1] Project Atlas\nThe team decided", $provider->prompt->getUserInstruction());
+    }
+
+    public function testChronologicalOrdersOldestFirstAndRenumbers(): void
+    {
+        $sources = AnswerService::chronological([
+            ['number' => 1, 'subject' => 'Reply', 'date' => 'Wed, 02 Dec 2026 11:15:00 +0100'],
+            ['number' => 2, 'subject' => 'No date', 'date' => ''],
+            ['number' => 3, 'subject' => 'Order', 'date' => 'Wed, 25 Nov 2026 08:40:00 +0100'],
+            ['number' => 4, 'subject' => 'Broken date', 'date' => 'not a date'],
+            ['number' => 5, 'subject' => 'Proposal', 'date' => 'Mon, 30 Nov 2026 16:20:00 +0100'],
+        ]);
+
+        self::assertSame(['Order', 'Proposal', 'Reply', 'No date', 'Broken date'], array_column($sources, 'subject'));
+        self::assertSame([1, 2, 3, 4, 5], array_column($sources, 'number'));
     }
 
     public function testCitedSourcesKeepsOnlyCitedMailsAndRenumbersThem(): void
