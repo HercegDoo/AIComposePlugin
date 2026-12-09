@@ -50,16 +50,23 @@ final class AskMailAction extends AbstractAction
                 \is_int($config['maxAttachmentBytes'] ?? null) ? $config['maxAttachmentBytes'] : 20971520
             ))->resolve($fullText->withConversations($matches['hits'], self::MAX_SOURCES), $question, self::MAX_SOURCES);
             if ($sources === []) {
-                echo json_encode(['status' => 'empty', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
+                echo json_encode(['status' => 'empty', 'reason' => 'no_mail', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
+
+                return;
+            }
+            $ordered = AnswerService::chronological($sources);
+            $names = AnswerService::questionNames($question, $ordered);
+            if ($names['names'] !== [] && \count($names['missing']) === \count($names['names'])) {
+                // Every name the question asks about is absent from the mails: an answer could only be a guess.
+                echo json_encode(['status' => 'empty', 'reason' => 'no_evidence', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
 
                 return;
             }
             try {
                 [$provider, $providerConfig] = (new SummaryProviderFactory())->create($this->rcmail->config);
-                $ordered = AnswerService::chronological($sources);
-                $answer = (new AnswerService($provider, $providerConfig))->answer($question, $ordered);
+                $answer = (new AnswerService($provider, $providerConfig))->answer($question, $ordered, $names['missing']);
                 if ($answer['answer'] === '') {
-                    echo json_encode(['status' => 'empty', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
+                    echo json_encode(['status' => 'empty', 'reason' => 'no_evidence', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
 
                     return;
                 }

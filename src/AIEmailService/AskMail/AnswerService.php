@@ -9,6 +9,11 @@ use HercegDoo\AIComposePlugin\AIEmailService\Providers\CompletionProviderInterfa
 
 final class AnswerService
 {
+    /** Capitalized words that are dates or holidays, not names of people, firms or projects. */
+    private const NOT_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+        'september', 'october', 'november', 'december', 'monday', 'tuesday', 'wednesday', 'thursday',
+        'friday', 'saturday', 'sunday', 'christmas', 'easter', 'new', 'year'];
+
     private CompletionProviderInterface $provider;
 
     /** @var array<string, mixed> */
@@ -23,10 +28,11 @@ final class AnswerService
 
     /**
      * @param array<int, array<string, mixed>> $sources
+     * @param array<int, string>               $missingNames names from the question that no source mentions
      *
      * @return array{answer: string, citations: array<int, int>}
      */
-    public function answer(string $question, array $sources): array
+    public function answer(string $question, array $sources, array $missingNames = []): array
     {
         $context = [];
         foreach ($sources as $source) {
@@ -56,7 +62,9 @@ final class AnswerService
                 'Cite only the emails that directly support the answer.',
                 'citations must be a flat array of integers, for example {"answer":"...","citations":[1]}; never nest arrays such as [[1]] and never use strings such as ["1"].',
             ]),
-            "Question:\n" . $question . "\n\nEmails:\n" . implode("\n\n", $context),
+            "Question:\n" . $question
+                . ($missingNames !== [] ? "\n\nThe emails never mention: " . implode(', ', $missingNames) . '. Say so instead of guessing.' : '')
+                . "\n\nEmails:\n" . implode("\n\n", $context),
             'ask_mail'
         );
         $config = $this->config;
@@ -131,6 +139,41 @@ final class AnswerService
         }
 
         return ['sources' => $kept, 'citations' => $renumbered];
+    }
+
+    /**
+     * Names in the question (capitalized words after the first word, such as a customer or
+     * project) and which of them none of the sources mention.
+     *
+     * @param array<int, array<string, mixed>> $sources
+     *
+     * @return array{names: array<int, string>, missing: array<int, string>}
+     */
+    public static function questionNames(string $question, array $sources): array
+    {
+        preg_match_all('/(?<![\pL\pN])\p{Lu}[\pL\pN\'’-]{2,}/u', $question, $matches, \PREG_OFFSET_CAPTURE);
+        $firstWord = preg_match('/[\pL\pN]/u', $question, $first, \PREG_OFFSET_CAPTURE) === 1 ? $first[0][1] : -1;
+        $text = '';
+        foreach ($sources as $source) {
+            foreach (['subject', 'from', 'filename', 'excerpt'] as $key) {
+                $text .= ' ' . (\is_string($source[$key] ?? null) ? $source[$key] : '');
+            }
+        }
+        $text = mb_strtolower($text, 'UTF-8');
+        $names = [];
+        $missing = [];
+        foreach ($matches[0] as [$word, $offset]) {
+            $lower = mb_strtolower($word, 'UTF-8');
+            if ($offset === $firstWord || \in_array($lower, self::NOT_NAMES, true) || isset($names[$lower])) {
+                continue;
+            }
+            $names[$lower] = $word;
+            if (!str_contains($text, $lower)) {
+                $missing[] = $word;
+            }
+        }
+
+        return ['names' => array_values($names), 'missing' => $missing];
     }
 
     /** @param array<string, mixed> $source */

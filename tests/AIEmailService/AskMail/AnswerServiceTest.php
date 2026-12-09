@@ -294,6 +294,27 @@ final class AnswerServiceTest extends TestCase
         );
     }
 
+    public function testQuestionNamesReportsNamesNoSourceMentions(): void
+    {
+        self::assertSame(
+            ['names' => ['Kestrel', 'Media'], 'missing' => ['Kestrel', 'Media']],
+            AnswerService::questionNames('What did we agree with Kestrel Media?', self::atlasSources())
+        );
+    }
+
+    public function testQuestionNamesSkipsFirstWordAndCalendarWordsAndFindsMentionedNames(): void
+    {
+        self::assertSame(['names' => [], 'missing' => []], AnswerService::questionNames('When am I off over Christmas?', self::atlasSources()));
+        self::assertSame(
+            ['names' => ['Atlas', 'Keller'], 'missing' => ['Keller']],
+            AnswerService::questionNames('Did Atlas and Keller agree in March?', self::atlasSources())
+        );
+        self::assertSame(
+            ['names' => ['Keller'], 'missing' => []],
+            AnswerService::questionNames('Did Keller agree?', [['subject' => 'Quote', 'from' => 'Ruth Keller <ruth@example.com>', 'filename' => '', 'excerpt' => 'OK']])
+        );
+    }
+
     /** @return CompletionProviderInterface&object{prompt: ?EmailPrompt} */
     private static function provider(string $response): CompletionProviderInterface
     {
