@@ -425,6 +425,82 @@ final class OpenAITest extends TestCase
         (new OpenAI($curlMock))->generateEmail($this->requestData, $this->prompt);
     }
 
+    public function testJsonModeIsSentOnlyWhenRequested(): void
+    {
+        $payloads = [];
+        $curl = $this->getMockBuilder(Curl::class)->onlyMethods(['post'])->getMock();
+        $curl->method('post')->willReturnCallback(static function (string $url, array $payload) use (&$payloads): object {
+            $payloads[] = $payload;
+
+            return (object) ['choices' => [(object) ['message' => (object) ['content' => '{"answer":"","citations":[]}']]]];
+        });
+        $config = ['apiKey' => 'key', 'model' => 'gpt-4.1', 'maxTokens' => 900, 'temperature' => 0];
+        $prompt = new EmailPrompt('Return only JSON.', 'Question');
+
+        (new OpenAI($curl))->complete($prompt, $config + ['jsonOutput' => true]);
+        (new OpenAI($curl))->complete($prompt, $config);
+        (new OpenAI($curl))->complete($prompt, ['apiKey' => 'key', 'model' => 'gpt-5', 'maxTokens' => 900, 'jsonOutput' => true]);
+
+        self::assertSame(['type' => 'json_object'], $payloads[0]['response_format']);
+        self::assertArrayNotHasKey('response_format', $payloads[1]);
+        self::assertSame(['type' => 'json_object'], $payloads[2]['response_format']);
+    }
+
+    public function testRejectedJsonModeIsRetriedOnceWithoutIt(): void
+    {
+        $payloads = [];
+        $curl = $this->getMockBuilder(Curl::class)->onlyMethods(['post'])->getMock();
+        $curl->expects(self::exactly(2))->method('post')->willReturnCallback(static function (string $url, array $payload) use (&$payloads, $curl): object {
+            $payloads[] = $payload;
+            $rejected = \count($payloads) === 1;
+            $curl->error = $rejected;
+            $curl->httpStatusCode = $rejected ? 400 : 200;
+            $curl->errorMessage = $rejected ? 'HTTP/1.1 400 Bad Request' : '';
+
+            return (object) ['choices' => [(object) ['message' => (object) ['content' => '{"answer":"Yes","citations":[1]}']]]];
+        });
+
+        $result = (new OpenAI($curl))->complete(
+            new EmailPrompt('Return only JSON.', 'Question'),
+            ['apiKey' => 'key', 'model' => 'some-model', 'maxTokens' => 900, 'temperature' => 0, 'jsonOutput' => true]
+        );
+
+        self::assertSame('{"answer":"Yes","citations":[1]}', $result);
+        self::assertArrayHasKey('response_format', $payloads[0]);
+        self::assertArrayNotHasKey('response_format', $payloads[1]);
+    }
+
+    /**
+     * @dataProvider provideOtherErrorsAndRequestsWithoutJsonModeAreNotRetriedCases
+     */
+    public function testOtherErrorsAndRequestsWithoutJsonModeAreNotRetried(int $status, bool $jsonOutput): void
+    {
+        $curl = $this->getMockBuilder(Curl::class)->onlyMethods(['post'])->getMock();
+        $curl->error = true;
+        $curl->httpStatusCode = $status;
+        $curl->errorMessage = 'HTTP error';
+        $curl->expects(self::once())->method('post')->willReturn((object) []);
+
+        $this->expectException(ProviderException::class);
+
+        (new OpenAI($curl))->complete(
+            new EmailPrompt('Return only JSON.', 'Question'),
+            ['apiKey' => 'key', 'model' => 'gpt-4.1', 'maxTokens' => 900, 'temperature' => 0, 'jsonOutput' => $jsonOutput]
+        );
+    }
+
+    /** @return iterable<string, array{int, bool}> */
+    public static function provideOtherErrorsAndRequestsWithoutJsonModeAreNotRetriedCases(): iterable
+    {
+        yield 'wrong key' => [401, true];
+
+        yield 'rate limit' => [429, true];
+
+        yield 'server error' => [500, true];
+
+        yield 'bad request without JSON mode' => [400, false];
+    }
+
     public function testSendRequestUnauthorized()
     {
         $curlMock = $this->getMockBuilder(Curl::class)

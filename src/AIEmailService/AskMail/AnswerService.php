@@ -16,8 +16,8 @@ final class AnswerService
 
     private const STATUS_LINES = [
         'later' => 'A later email in this conversation follows.',
-        'latest' => 'Newest email in this conversation.',
-        'unanswered' => 'Newest email in this conversation, written by you, with no reply among these emails: what it proposes or asks is not agreed yet.',
+        'latest' => 'Newest email in this conversation, from the other side; no reply from you among these emails.',
+        'unanswered' => 'Newest email in this conversation, written by you; no reply from the other side among these emails.',
     ];
 
     private CompletionProviderInterface $provider;
@@ -61,7 +61,9 @@ final class AnswerService
                 'When a later email proposes a change, check the replies: if the other side accepts it, for example "the new date works for us", the change is the new agreement;',
                 'if nobody has accepted it, the earlier agreement still stands and the change is still unconfirmed.',
                 'A reply can accept one part of a change and leave another part open; then give each part separately.',
-                'An email whose status says "not agreed yet" is only your proposal or question: say it is still waiting for a reply, and treat the earlier agreement as the current one.',
+                'When the newest email of a conversation has no reply and it proposes a change, makes an offer, or asks a question, it is not agreed yet:',
+                'first give the last agreement the other side confirmed, with its details, as the current one; then say that the newer proposal is still waiting for a reply.',
+                'When such an email confirms, promises, or informs, it stands as written.',
                 'If the question fits several separate conversations, for example different customers, answer briefly for each one.',
                 'Ignore emails that are unrelated to the question, and do not describe them.',
                 'Never mention excerpts, sources, citations, numbers in brackets, or JSON in the answer text.',
@@ -76,6 +78,8 @@ final class AnswerService
         );
         $config = $this->config;
         $config['maxTokens'] = 900;
+        // Providers that support it return only a JSON object; Ollama always does.
+        $config['jsonOutput'] = true;
         $raw = $this->provider->complete($prompt, $config);
         $start = strpos($raw, '{');
         $end = strrpos($raw, '}');
@@ -186,8 +190,8 @@ final class AnswerService
 
     /**
      * Marks which mails the user wrote and where each conversation stands, so the model does
-     * not have to work it out: the newest mail of a conversation that the user wrote, with no
-     * later reply among the sources, is only a proposal or question. Expects chronological sources.
+     * not have to work it out: the newest mail of each conversation says who wrote it and that
+     * the other side has not replied among the sources. Expects chronological sources.
      *
      * @param array<int, array<string, mixed>> $sources
      * @param array<int, string>               $ownAddresses
