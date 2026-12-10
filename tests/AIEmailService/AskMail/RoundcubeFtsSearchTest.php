@@ -86,10 +86,32 @@ final class RoundcubeFtsSearchTest extends TestCase
 
         $hits = $this->search($storage)->withConversations([self::hit('INBOX', 9), self::hit('INBOX', 8), self::hit('INBOX', 3)], 8);
 
-        self::assertSame(['INBOX/9', 'INBOX/8', 'Sent/2', 'INBOX/3'], array_map(static function (array $hit): string {
+        self::assertSame(['INBOX/9', 'INBOX/3', 'INBOX/8', 'Sent/2'], array_map(static function (array $hit): string {
             return $hit['mailbox_s'] . '/' . $hit['uid_l'];
         }, $hits));
         self::assertSame(['HEADER SUBJECT "Brightwater Logistics: order"'], array_values(array_unique($storage->searches)));
+    }
+
+    public function testOneLongConversationLeavesRoomForOtherConversations(): void
+    {
+        $storage = new FtsSearchStorage(
+            ['INBOX' => ['HEADER SUBJECT "Nordlicht Hotel: chairs"' => [1, 2, 3, 4, 5, 6]]],
+            [
+                'INBOX/6' => 'Re: Nordlicht Hotel: chairs',
+                'INBOX/5' => 'Re: Nordlicht Hotel: chairs',
+                'INBOX/20' => 'Brightwater Logistics: price',
+                'INBOX/30' => 'Lindqvist Bakery: order',
+            ]
+        );
+
+        $hits = $this->search($storage)->withConversations(
+            [self::hit('INBOX', 6), self::hit('INBOX', 5), self::hit('INBOX', 20), self::hit('INBOX', 30)],
+            4
+        );
+
+        self::assertSame(['INBOX/6', 'INBOX/20', 'INBOX/5', 'INBOX/4'], array_map(static function (array $hit): string {
+            return $hit['mailbox_s'] . '/' . $hit['uid_l'];
+        }, $hits));
     }
 
     public function testConversationsStopAtTheLimit(): void

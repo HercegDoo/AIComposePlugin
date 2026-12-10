@@ -14,8 +14,17 @@ use HercegDoo\AIComposePlugin\AIEmailService\Summary\SummaryProviderFactory;
 
 final class AskMailAction extends AbstractAction
 {
-    /** Mails given to the answer model; room for a few short conversations. */
-    private const MAX_SOURCES = 8;
+    /** Mails given to the answer model: room for several conversations. */
+    private const MAX_SOURCES = 20;
+
+    /** Ollama runs models with a 4096-token context by default, which fits about 8 mails. */
+    private const MAX_SOURCES_OLLAMA = 8;
+
+    /** @phpstan-param mixed $provider the aiSummaryProvider setting */
+    public static function sourceLimit($provider): int
+    {
+        return $provider === 'Ollama' ? self::MAX_SOURCES_OLLAMA : self::MAX_SOURCES;
+    }
 
     protected function handler(): void
     {
@@ -43,12 +52,13 @@ final class AskMailAction extends AbstractAction
             } catch (\Throwable $error) {
                 $progress = ['indexed' => 0, 'skipped' => 0, 'estimated' => 0, 'complete' => false, 'error' => ''];
             }
+            $limit = self::sourceLimit($this->rcmail->config->get('aiSummaryProvider', 'OpenAI'));
             $sources = (new SourceResolver(
                 $this->rcmail,
                 \is_string($config['tikaUrl'] ?? null) ? $config['tikaUrl'] : '',
                 \is_int($config['maxMessageBytes'] ?? null) ? $config['maxMessageBytes'] : 31457280,
                 \is_int($config['maxAttachmentBytes'] ?? null) ? $config['maxAttachmentBytes'] : 20971520
-            ))->resolve($fullText->withConversations($matches['hits'], self::MAX_SOURCES), $question, self::MAX_SOURCES);
+            ))->resolve($fullText->withConversations($matches['hits'], $limit), $question, $limit);
             if ($sources === []) {
                 echo json_encode(['status' => 'empty', 'reason' => 'no_mail', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
 

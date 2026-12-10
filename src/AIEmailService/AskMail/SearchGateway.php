@@ -9,6 +9,13 @@ final class SearchGateway
     /** Solr's vector score (0 to 1) a semantic-only match needs to count as relevant. */
     public const DEFAULT_MIN_SCORE = 0.7;
 
+    /**
+     * How far below the minimum score a semantic match may be once another match reaches
+     * the minimum. General questions such as "Which customers confirmed?" score every
+     * relevant mail similarly, just under the minimum.
+     */
+    public const RELATED_MARGIN = 0.03;
+
     private string $solrUrl;
     private string $ollamaUrl;
     private string $model;
@@ -70,8 +77,9 @@ final class SearchGateway
     }
 
     /**
-     * Keeps semantic hits whose vector score reaches $minScore. Nearest-neighbour search
-     * always returns the closest chunks, even when none of them is about the question.
+     * Keeps semantic hits only when at least one vector score reaches $minScore, and then
+     * every hit within RELATED_MARGIN below it. Nearest-neighbour search always returns the
+     * closest chunks, even when none of them is about the question.
      *
      * @param array<int, array<string, mixed>> $hits
      *
@@ -79,11 +87,20 @@ final class SearchGateway
      */
     public static function relevant(array $hits, float $minScore): array
     {
-        return array_values(array_filter($hits, static function (array $hit) use ($minScore): bool {
+        $scores = array_map(static function (array $hit): ?float {
             $score = $hit['score'] ?? null;
 
-            return (\is_int($score) || \is_float($score)) && $score >= $minScore;
-        }));
+            return \is_int($score) || \is_float($score) ? (float) $score : null;
+        }, $hits);
+        $matched = array_filter($scores, static fn (?float $score): bool => $score !== null && $score >= $minScore);
+        if ($matched === []) {
+            return [];
+        }
+        $floor = $minScore - self::RELATED_MARGIN;
+
+        return array_values(array_filter($hits, static function (int $index) use ($scores, $floor): bool {
+            return $scores[$index] !== null && $scores[$index] >= $floor;
+        }, \ARRAY_FILTER_USE_KEY));
     }
 
     /**
