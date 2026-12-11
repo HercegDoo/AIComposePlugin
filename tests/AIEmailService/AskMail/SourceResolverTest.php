@@ -42,6 +42,20 @@ final class SourceResolverTest extends TestCase
         ]], $sources);
     }
 
+    public function testOfficeAttachmentIsSkippedWhenTikaUrlIsEmpty(): void
+    {
+        $storage = new SourceResolverStorage(['INBOX' => 7]);
+        $resolver = $this->resolver($storage, function (): \rcube_message {
+            $message = $this->message('Quote', 'Binary PDF bytes');
+            $message->mime_parts['2'] = (object) ['mimetype' => 'application/pdf', 'filename' => 'quote.pdf'];
+
+            return $message;
+        });
+
+        self::assertSame([], $resolver->resolve([$this->hit(['part_s' => '2'])]));
+        self::assertCount(1, $resolver->resolve([$this->hit(['part_s' => '1'])]));
+    }
+
     public function testResolveStopsAtTheGivenLimit(): void
     {
         $storage = new SourceResolverStorage(['INBOX' => 7]);

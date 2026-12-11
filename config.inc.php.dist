@@ -96,7 +96,9 @@ $config['aiAskMailConfig'] = [
     // model. Keyword matches are always kept. Lower it if relevant mail is missing,
     // raise it if unrelated mail appears; it depends on the embedding model.
     'minScore' => 0.7,
-    'tikaUrl' => 'http://127.0.0.1:9998',
+    // Optional Apache Tika for PDF and Office attachments, e.g. 'http://127.0.0.1:9998'.
+    // Leave empty to turn Tika off: those attachments are then skipped.
+    'tikaUrl' => '',
     'maxMessageBytes' => 31457280, // Match AIC_MAX_MESSAGE_BYTES in the worker.
     'maxAttachmentBytes' => 20971520, // Match AIC_MAX_ATTACHMENT_BYTES in the worker.
     // 'solrUser' => '',
