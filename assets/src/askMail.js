@@ -98,7 +98,18 @@ function init() {
   backdrop.append(dialog);
   document.body.append(backdrop);
 
+  function renderIndexUnavailable() {
+    progress.textContent = label(
+      "ai_ask_index_unavailable",
+      "The mail index is unavailable right now, so indexing progress cannot be shown."
+    );
+  }
+
   function renderProgress(data) {
+    if (data === null) {
+      renderIndexUnavailable();
+      return;
+    }
     if (!data || typeof data !== "object") return;
     const indexed = Number(data.indexed) || 0;
     const skipped = Number(data.skipped) || 0;
@@ -150,6 +161,7 @@ function init() {
     try {
       const data = await request(statusAction, {});
       if (data?.status === "success") renderProgress(data.progress);
+      else renderIndexUnavailable();
     } catch (_) {
       progress.textContent = label(
         "ai_ask_unavailable",
@@ -208,6 +220,11 @@ function init() {
                     "Semantic search is unavailable; showing text search results."
                   )
                 : "";
+      } else if (data?.reason === "search_unavailable") {
+        feedback.textContent = label(
+          "ai_ask_search_unavailable",
+          "Mail search is not working right now, so no mail could be checked. Try again later."
+        );
       } else {
         throw new Error("Ask Mail failed");
       }

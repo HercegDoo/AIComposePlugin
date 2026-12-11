@@ -92,6 +92,6 @@ class TemplateObjectFiller
 
     public function fillButton(string $id, string $localization): string
     {
-        return $this->html::tag('a', ['id' => $id, 'class' => 'input-group-text icon', 'href' => '#', 'title' => $this->translation($localization)], '<roundcube:button command="openhelpexamples">');
+        return $this->html::tag('a', ['id' => $id, 'class' => 'input-group-text icon', 'href' => '#', 'title' => $this->translation($localization)], '<roundcube:button command="openhelpexamples" content="">');
     }
 }

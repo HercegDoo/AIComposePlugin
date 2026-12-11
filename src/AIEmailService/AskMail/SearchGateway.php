@@ -6,11 +6,22 @@ namespace HercegDoo\AIComposePlugin\AIEmailService\AskMail;
 
 final class SearchGateway
 {
+    /** Solr's vector score (0 to 1) a semantic-only match needs to count as relevant. */
+    public const DEFAULT_MIN_SCORE = 0.7;
+
+    /**
+     * How far below the minimum score a semantic match may be once another match reaches
+     * the minimum. General questions such as "Which customers confirmed?" score every
+     * relevant mail similarly, just under the minimum.
+     */
+    public const RELATED_MARGIN = 0.03;
+
     private string $solrUrl;
     private string $ollamaUrl;
     private string $model;
     private string $username;
     private string $password;
+    private float $minScore;
 
     /** @param array<string, mixed> $config */
     public function __construct(array $config)
@@ -20,21 +31,42 @@ final class SearchGateway
         $this->model = self::stringOption($config, 'embeddingModel', 'qwen3-embedding:0.6b');
         $this->username = self::stringOption($config, 'solrUser');
         $this->password = self::stringOption($config, 'solrPassword');
-        if (!self::validUrl($this->solrUrl) || !self::validUrl($this->ollamaUrl)
-            || $this->model === '') {
+        $minScore = $config['minScore'] ?? null;
+        $this->minScore = (\is_int($minScore) || \is_float($minScore)) && $minScore >= 0 && $minScore <= 1
+            ? (float) $minScore
+            : self::DEFAULT_MIN_SCORE;
+        if (!self::isConfigured($config)) {
             throw new \InvalidArgumentException('Ask Mail search is not configured');
         }
     }
 
+    /** @param array<string, mixed> $config */
+    public static function isConfigured(array $config): bool
+    {
+        return self::validUrl(rtrim(self::stringOption($config, 'solrUrl'), '/'))
+            && self::validUrl(rtrim(self::stringOption($config, 'ollamaUrl'), '/'))
+            && self::stringOption($config, 'embeddingModel', 'qwen3-embedding:0.6b') !== '';
+    }
+
     /**
-     * @param array<int, array<string, mixed>> $fullTextHits
+     * Combines the keyword search and the vector search. When one of them fails, the other
+     * one's hits are used alone; when both fail, mode is 'unavailable', so "search is down"
+     * is not reported as "no matching mail".
+     *
+     * @param callable(): array<int, array<string, mixed>> $fullTextSearch keyword (IMAP) search, which throws when the server cannot be searched
      *
      * @return array{hits: array<int, array<string, mixed>>, mode: string}
      */
-    public function search(int $owner, string $question, array $fullTextHits = []): array
+    public function search(int $owner, string $question, callable $fullTextSearch): array
     {
-        $ranked = [];
-        self::mergeRanks($ranked, $fullTextHits, 1.0);
+        $semantic = [];
+        $fullTextFailed = false;
+        try {
+            $fullTextHits = $fullTextSearch();
+        } catch (\Throwable $error) {
+            $fullTextHits = [];
+            $fullTextFailed = true;
+        }
         $mode = $fullTextHits === [] ? 'empty' : 'lexical';
 
         try {
@@ -43,20 +75,76 @@ final class SearchGateway
                 'q' => '{!knn f=vector topK=40}' . json_encode($vector, \JSON_THROW_ON_ERROR),
                 'fq' => 'kind_s:chunk AND owner_i:' . $owner,
                 'rows' => '40',
-                'fl' => 'id,mailbox_s,uid_l,uidvalidity_l,part_s,offset_i',
+                'fl' => 'id,mailbox_s,uid_l,uidvalidity_l,part_s,offset_i,score',
                 'wt' => 'json',
             ]);
-            self::mergeRanks($ranked, $semantic, 1.1);
+            $semantic = self::relevant($semantic, $this->minScore);
             $mode = $fullTextHits === [] ? 'semantic' : 'hybrid';
         } catch (\Throwable $error) {
             // The user's indexed terms still give a useful answer if Ollama is offline.
+            if ($fullTextFailed) {
+                return ['hits' => [], 'mode' => 'unavailable'];
+            }
         }
 
+        return ['hits' => self::fuse($semantic, $fullTextHits), 'mode' => $mode];
+    }
+
+    /**
+     * Keeps semantic hits only when at least one vector score reaches $minScore, and then
+     * every hit within RELATED_MARGIN below it. Nearest-neighbour search always returns the
+     * closest chunks, even when none of them is about the question.
+     *
+     * @param array<int, array<string, mixed>> $hits
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function relevant(array $hits, float $minScore): array
+    {
+        $scores = array_map(static function (array $hit): ?float {
+            $score = $hit['score'] ?? null;
+
+            return \is_int($score) || \is_float($score) ? (float) $score : null;
+        }, $hits);
+        $matched = array_filter($scores, static fn (?float $score): bool => $score !== null && $score >= $minScore);
+        if ($matched === []) {
+            return [];
+        }
+        $floor = $minScore - self::RELATED_MARGIN;
+
+        return array_values(array_filter($hits, static function (int $index) use ($scores, $floor): bool {
+            return $scores[$index] !== null && $scores[$index] >= $floor;
+        }, \ARRAY_FILTER_USE_KEY));
+    }
+
+    /**
+     * Combines semantic and full-text hits with reciprocal rank fusion, one entry per
+     * message, so a message found by both searches ranks above one found by either.
+     * A message keeps its best semantic chunk as the excerpt position when it has one.
+     *
+     * @param array<int, array<string, mixed>> $semantic
+     * @param array<int, array<string, mixed>> $fullText
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function fuse(array $semantic, array $fullText): array
+    {
+        $ranked = [];
+        foreach ([$semantic, $fullText] as $docs) {
+            foreach (array_values($docs) as $position => $doc) {
+                if (!isset($doc['mailbox_s'], $doc['uid_l'], $doc['uidvalidity_l'], $doc['part_s'], $doc['offset_i'])) {
+                    continue;
+                }
+                $key = $doc['mailbox_s'] . "\0" . $doc['uidvalidity_l'] . "\0" . $doc['uid_l'];
+                $ranked[$key] ??= $doc + ['rank' => 0.0];
+                $ranked[$key]['rank'] += 1 / (60 + $position + 1);
+            }
+        }
         uasort($ranked, static function (array $left, array $right): int {
             return $right['rank'] <=> $left['rank'];
         });
 
-        return ['hits' => array_values(\array_slice($ranked, 0, 30)), 'mode' => $mode];
+        return array_values(\array_slice($ranked, 0, 30));
     }
 
     /** @return array{indexed: int, skipped: int, estimated: int, complete: bool, error: string} */
@@ -182,23 +270,5 @@ final class SearchGateway
     private static function integerValue($value): int
     {
         return \is_int($value) || (\is_string($value) && ctype_digit($value)) ? (int) $value : 0;
-    }
-
-    /**
-     * @param array<string, array<string, mixed>> $ranked
-     * @param array<int, array<string, mixed>>    $docs
-     */
-    private static function mergeRanks(array &$ranked, array $docs, float $weight): void
-    {
-        foreach ($docs as $position => $doc) {
-            $id = $doc['id'] ?? null;
-            if (!\is_string($id) || !isset($doc['mailbox_s'], $doc['uid_l'], $doc['uidvalidity_l'], $doc['part_s'], $doc['offset_i'])) {
-                continue;
-            }
-            if (!isset($ranked[$id])) {
-                $ranked[$id] = $doc + ['rank' => 0.0];
-            }
-            $ranked[$id]['rank'] += $weight / (60 + $position + 1);
-        }
     }
 }

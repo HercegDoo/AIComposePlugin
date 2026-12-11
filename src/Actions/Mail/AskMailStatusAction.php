@@ -21,10 +21,17 @@ final class AskMailStatusAction extends AbstractAction
             if (!\is_array($config)) {
                 throw new \RuntimeException('Invalid Ask Mail configuration');
             }
-            $progress = (new SearchGateway($config))->progress((int) $this->rcmail->user->ID);
-            echo json_encode(['status' => 'success', 'progress' => $progress]);
+            $search = new SearchGateway($config);
         } catch (\Throwable $error) {
             echo json_encode(['status' => 'error']);
+
+            return;
+        }
+        try {
+            $progress = $search->progress((int) $this->rcmail->user->ID);
+            echo json_encode(['status' => 'success', 'progress' => $progress]);
+        } catch (\Throwable $error) {
+            echo json_encode(['status' => 'error', 'reason' => 'index_unavailable']);
         }
     }
 }

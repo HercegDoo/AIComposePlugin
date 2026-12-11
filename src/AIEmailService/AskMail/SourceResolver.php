@@ -10,13 +10,27 @@ final class SourceResolver
     private string $tikaUrl;
     private int $maxMessageBytes;
     private int $maxAttachmentBytes;
+    private \Closure $messageFactory;
 
-    public function __construct(\rcmail $rcmail, string $tikaUrl, int $maxMessageBytes = 31457280, int $maxAttachmentBytes = 20971520)
-    {
+    /**
+     * @param null|callable(string, string): mixed $messageFactory Loads a message by UID and folder; defaults to rcube_message
+     */
+    public function __construct(
+        \rcmail $rcmail,
+        string $tikaUrl,
+        int $maxMessageBytes = 31457280,
+        int $maxAttachmentBytes = 20971520,
+        ?callable $messageFactory = null
+    ) {
         $this->rcmail = $rcmail;
         $this->tikaUrl = rtrim($tikaUrl, '/');
         $this->maxMessageBytes = max(1, $maxMessageBytes);
         $this->maxAttachmentBytes = max(1, $maxAttachmentBytes);
+        $this->messageFactory = $messageFactory !== null
+            ? \Closure::fromCallable($messageFactory)
+            : static function (string $uid, string $folder): \rcube_message {
+                return new \rcube_message($uid, $folder);
+            };
     }
 
     /**
@@ -24,7 +38,7 @@ final class SourceResolver
      *
      * @return array<int, array<string, mixed>>
      */
-    public function resolve(array $hits, string $question = ''): array
+    public function resolve(array $hits, string $question = '', int $limit = 5): array
     {
         $sources = [];
         $perMessage = [];
@@ -32,16 +46,16 @@ final class SourceResolver
         $messages = [];
         $texts = [];
         foreach ($hits as $hit) {
-            if (\count($sources) >= 5) {
+            if (\count($sources) >= $limit) {
                 break;
             }
             $folder = $hit['mailbox_s'] ?? null;
-            $uid = $hit['uid_l'] ?? null;
+            $uid = self::uidValue($hit['uid_l'] ?? null);
             $partId = $hit['part_s'] ?? null;
             $offset = $hit['offset_i'] ?? null;
             if (!\is_string($folder) || $folder === '' || \strlen($folder) > 1024
                 || preg_match('/[\x00-\x1F\x7F]/', $folder)
-                || !is_numeric($uid) || (int) $uid < 1
+                || $uid === null
                 || !\is_string($partId) || !preg_match('/^[0-9]+(?:\.[0-9]+)*$/', $partId)
                 || !is_numeric($offset) || (int) $offset < 0) {
                 continue;
@@ -61,10 +75,10 @@ final class SourceResolver
                     continue;
                 }
                 if (!\array_key_exists($identity, $messages)) {
-                    $messages[$identity] = new \rcube_message((string) $uid, $folder);
+                    $messages[$identity] = ($this->messageFactory)((string) $uid, $folder);
                 }
                 $message = $messages[$identity];
-                if (!$message->headers) {
+                if (!$message instanceof \rcube_message || !$message->headers) {
                     continue;
                 }
                 $isFullText = ($hit['fts'] ?? false) === true;
@@ -91,6 +105,7 @@ final class SourceResolver
                 $sources[] = [
                     'number' => \count($sources) + 1,
                     'subject' => trim($message->subject) ?: '(no subject)',
+                    'from' => trim((string) $message->get_header('from')),
                     'date' => (string) $message->get_header('date'),
                     'mailbox' => $folder,
                     'uid' => (string) $uid,
@@ -181,6 +196,43 @@ final class SourceResolver
         }
 
         return $this->partText($message, (string) $selected->mime_id, '');
+    }
+
+    /**
+     * Accepts positive IMAP UIDs (RFC 3501 nz-number, at most 4294967295) given as
+     * integers or digit-only strings of at most 10 characters. On 32-bit PHP the range
+     * stops at PHP_INT_MAX: Roundcube parses UIDs with intval(), so a larger UID could
+     * not be resolved exactly and must not be converted into a different message.
+     *
+     * @phpstan-param mixed $value
+     */
+    private static function uidValue($value): ?int
+    {
+        return self::boundedPositiveInt($value, min(\PHP_INT_MAX, 4294967295));
+    }
+
+    /**
+     * Compares digit strings textually before casting, so values above $max never overflow.
+     *
+     * @phpstan-param mixed $value
+     */
+    private static function boundedPositiveInt($value, int $max): ?int
+    {
+        if (\is_string($value)) {
+            if (\strlen($value) > 10 || !ctype_digit($value)) {
+                return null;
+            }
+            $digits = ltrim($value, '0');
+            $limit = (string) $max;
+            if ($digits === ''
+                || \strlen($digits) > \strlen($limit)
+                || (\strlen($digits) === \strlen($limit) && strcmp($digits, $limit) > 0)) {
+                return null;
+            }
+            $value = (int) $digits;
+        }
+
+        return \is_int($value) && $value >= 1 && $value <= $max ? $value : null;
     }
 
     private static function findQuestionOffset(string $text, string $question): int

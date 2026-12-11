@@ -22,6 +22,7 @@ final class OpenAI extends AbstractProvider implements CompletionProviderInterfa
     private float $creativity;
     private string $model;
     private int $maxTokens;
+    private bool $jsonOutput = false;
     private RequestLogger $requestLogger;
 
     /**
@@ -74,6 +75,7 @@ final class OpenAI extends AbstractProvider implements CompletionProviderInterfa
         $this->apiUrl = $apiUrl;
         $this->model = $model;
         $this->maxTokens = $maxTokens;
+        $this->jsonOutput = ($providerConfig['jsonOutput'] ?? false) === true;
 
         $temperature = $providerConfig['temperature'] ?? $this->creativityMap[Settings::getCreativity()];
         if (!\is_int($temperature) && !\is_float($temperature)) {
@@ -94,7 +96,17 @@ final class OpenAI extends AbstractProvider implements CompletionProviderInterfa
         $failure = null;
 
         try {
-            $respond = $this->sendRequest($payload);
+            try {
+                $respond = $this->sendRequest($payload);
+            } catch (ProviderException $e) {
+                // Some models and OpenAI-compatible servers reject JSON mode with HTTP 400:
+                // ask once more without it; the caller still parses the JSON from the text.
+                if (!isset($payload['response_format']) || $this->curl->httpStatusCode !== 400) {
+                    throw $e;
+                }
+                unset($payload['response_format']);
+                $respond = $this->sendRequest($payload);
+            }
 
             if ($this->hasErrors()) {
                 throw new ProviderException(implode(', ', $this->getErrors()));
@@ -219,6 +231,9 @@ final class OpenAI extends AbstractProvider implements CompletionProviderInterfa
             'n' => 1,
             'stream' => false,
         ];
+        if ($this->jsonOutput) {
+            $payload['response_format'] = ['type' => 'json_object'];
+        }
 
         // GPT-5 and GPT-6 use the completion token limit, which also includes reasoning tokens.
         if ($isModernModel) {
