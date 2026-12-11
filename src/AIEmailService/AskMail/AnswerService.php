@@ -33,10 +33,12 @@ final class AnswerService
     }
 
     /**
+     * unverified is true when the model wrote an answer but cited no supplied email.
+     *
      * @param array<int, array<string, mixed>> $sources
      * @param array<int, string>               $missingNames names from the question that no source mentions
      *
-     * @return array{answer: string, citations: array<int, int>}
+     * @return array{answer: string, citations: array<int, int>, unverified: bool}
      */
     public function answer(string $question, array $sources, array $missingNames = []): array
     {
@@ -101,7 +103,11 @@ final class AnswerService
 
         $citations = array_values(array_unique($citations));
 
-        return ['answer' => $citations !== [] ? $answer : '', 'citations' => $citations];
+        return [
+            'answer' => $citations !== [] ? $answer : '',
+            'citations' => $citations,
+            'unverified' => $answer !== '' && $citations === [],
+        ];
     }
 
     /**

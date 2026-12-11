@@ -90,6 +90,12 @@ final class AskMailAction extends AbstractAction
             try {
                 [$provider, $providerConfig] = (new SummaryProviderFactory())->create($this->rcmail->config);
                 $answer = (new AnswerService($provider, $providerConfig))->answer($question, $ordered, $names['missing']);
+                if ($answer['unverified']) {
+                    // The model answered but cited no supplied mail: show the verified mails without the answer.
+                    echo json_encode(['status' => 'sources', 'sources' => $sources, 'progress' => $progress, 'mode' => $matches['mode']]);
+
+                    return;
+                }
                 if ($answer['answer'] === '') {
                     echo json_encode(['status' => 'empty', 'reason' => 'no_evidence', 'sources' => [], 'progress' => $progress, 'mode' => $matches['mode']]);
 

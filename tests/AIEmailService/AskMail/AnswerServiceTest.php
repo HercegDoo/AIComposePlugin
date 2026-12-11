@@ -69,6 +69,26 @@ final class AnswerServiceTest extends TestCase
         self::assertSame([], $result['citations']);
     }
 
+    public function testUncitedAnswerIsMarkedUnverified(): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"Atlas uses MySQL.","citations":[7]}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('', $result['answer']);
+        self::assertTrue($result['unverified']);
+    }
+
+    public function testNoAnswerFromModelIsNotUnverified(): void
+    {
+        $result = (new AnswerService(self::provider('{"answer":"","citations":[]}'), []))
+            ->answer('What database does Project Atlas use?', self::atlasSources())
+        ;
+
+        self::assertSame('', $result['answer']);
+        self::assertFalse($result['unverified']);
+    }
+
     public function testNestedCitationKeepsSupportedAnswer(): void
     {
         $result = (new AnswerService(self::provider('{"answer":"PostgreSQL","citations":[[1]]}'), []))
