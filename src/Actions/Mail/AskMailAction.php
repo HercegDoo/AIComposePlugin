@@ -45,12 +45,18 @@ final class AskMailAction extends AbstractAction
             $search = new SearchGateway($config);
             $owner = (int) $this->rcmail->user->ID;
             $fullText = new RoundcubeFtsSearch($this->rcmail);
-            $fullTextHits = $fullText->search($question);
-            $matches = $search->search($owner, $question, $fullTextHits);
+            $matches = $search->search($owner, $question, static fn (): array => $fullText->search($question));
+            if ($matches['mode'] === 'unavailable') {
+                error_log('AIComposePlugin Ask Mail search unavailable: keyword and vector search both failed');
+                echo json_encode(['status' => 'error', 'reason' => 'search_unavailable']);
+
+                return;
+            }
             try {
                 $progress = $search->progress($owner);
             } catch (\Throwable $error) {
-                $progress = ['indexed' => 0, 'skipped' => 0, 'estimated' => 0, 'complete' => false, 'error' => ''];
+                // null tells the browser the index status is unknown, not that nothing is indexed.
+                $progress = null;
             }
             $limit = self::sourceLimit($this->rcmail->config->get('aiSummaryProvider', 'OpenAI'));
             $sources = (new SourceResolver(

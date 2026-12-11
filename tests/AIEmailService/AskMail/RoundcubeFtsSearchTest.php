@@ -50,6 +50,14 @@ final class RoundcubeFtsSearchTest extends TestCase
         self::assertSame([7, 6], array_column($hits, 'uid_l'));
     }
 
+    public function testSearchFailsWhenMailFoldersAreUnavailable(): void
+    {
+        $this->expectException(\RuntimeException::class);
+
+        // Roundcube returns no folders when the IMAP connection is down.
+        $this->search(new FtsSearchStorage([], [], []))->search('How much are we charging Lindqvist Bakery?');
+    }
+
     /**
      * @dataProvider provideBaseSubjectCases
      */
@@ -165,20 +173,25 @@ final class FtsSearchStorage
     /** @var array<string, string> Subject per "folder/uid" */
     private array $subjects;
 
+    /** @var array<int, string> */
+    private array $folders;
+
     /**
      * @param array<string, array<string, array<int, int>>> $results
      * @param array<string, string>                         $subjects
+     * @param array<int, string>                            $folders
      */
-    public function __construct(array $results, array $subjects = [])
+    public function __construct(array $results, array $subjects = [], array $folders = ['INBOX', 'Sent', 'Trash'])
     {
         $this->results = $results;
         $this->subjects = $subjects;
+        $this->folders = $folders;
     }
 
     /** @return array<int, string> */
     public function list_folders_subscribed(): array
     {
-        return ['INBOX', 'Sent', 'Trash'];
+        return $this->folders;
     }
 
     public function search_once(string $folder, string $command): FtsSearchResult

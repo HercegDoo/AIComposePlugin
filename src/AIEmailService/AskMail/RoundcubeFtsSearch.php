@@ -13,7 +13,11 @@ final class RoundcubeFtsSearch
         $this->rcmail = $rcmail;
     }
 
-    /** @return array<int, array<string, mixed>> */
+    /**
+     * @throws \RuntimeException when the IMAP server could not be searched
+     *
+     * @return array<int, array<string, mixed>>
+     */
     public function search(string $question): array
     {
         $results = $this->searchFolders(self::criteria($question), 10, 'fts');
@@ -80,7 +84,13 @@ final class RoundcubeFtsSearch
                 continue;
             }
             $searched[$subject] = true;
-            foreach ($this->searchFolders('HEADER SUBJECT "' . $subject . '"', 10, 'thread') as $sibling) {
+            try {
+                $siblings = $this->searchFolders('HEADER SUBJECT "' . $subject . '"', 10, 'thread');
+            } catch (\RuntimeException $error) {
+                // The hits found so far still reach the answer model.
+                $siblings = [];
+            }
+            foreach ($siblings as $sibling) {
                 $siblingKey = $sibling['mailbox_s'] . "\0" . $sibling['uid_l'];
                 if (\count($result) >= $limit) {
                     break;
@@ -148,6 +158,9 @@ final class RoundcubeFtsSearch
     /**
      * Runs one IMAP search in every subscribed folder that may hold evidence.
      *
+     * @throws \RuntimeException when no folder list is available or every folder search failed,
+     *                           so a broken IMAP connection is not mistaken for "no results"
+     *
      * @return array<int, array<string, mixed>>
      */
     private function searchFolders(string $criteria, int $perFolder, string $prefix): array
@@ -158,10 +171,16 @@ final class RoundcubeFtsSearch
         $command = preg_match('/[^\x00-\x7F]/', $criteria) ? 'CHARSET UTF-8 ' . $criteria : $criteria;
         $results = [];
         $started = microtime(true);
+        $searched = 0;
+        $failed = 0;
         try {
             $folders = $this->rcmail->storage->list_folders_subscribed();
         } catch (\Throwable $error) {
-            return [];
+            $folders = [];
+        }
+        // Roundcube returns an empty list when the IMAP connection is down; every mailbox has an INBOX.
+        if ($folders === []) {
+            throw new \RuntimeException('Mail folders unavailable');
         }
         foreach ($folders as $folder) {
             if (microtime(true) - $started > 8 || \count($results) >= 60) {
@@ -170,9 +189,15 @@ final class RoundcubeFtsSearch
             if (!\is_string($folder) || self::excluded($folder)) {
                 continue;
             }
+            ++$searched;
             try {
                 $found = $this->rcmail->storage->search_once($folder, $command);
-                if ($found->is_error() || $found->is_empty() || $found->count() > 10000) {
+                if ($found->is_error()) {
+                    ++$failed;
+
+                    continue;
+                }
+                if ($found->is_empty() || $found->count() > 10000) {
                     continue;
                 }
                 $data = $this->rcmail->storage->folder_data($folder);
@@ -197,8 +222,11 @@ final class RoundcubeFtsSearch
                 }
             } catch (\Throwable $error) {
                 // Other folders and vector search remain available.
-                continue;
+                ++$failed;
             }
+        }
+        if ($searched > 0 && $failed === $searched) {
+            throw new \RuntimeException('Mail search failed');
         }
 
         return $results;

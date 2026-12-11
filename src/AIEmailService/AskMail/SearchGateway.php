@@ -49,13 +49,24 @@ final class SearchGateway
     }
 
     /**
-     * @param array<int, array<string, mixed>> $fullTextHits
+     * Combines the keyword search and the vector search. When one of them fails, the other
+     * one's hits are used alone; when both fail, mode is 'unavailable', so "search is down"
+     * is not reported as "no matching mail".
+     *
+     * @param callable(): array<int, array<string, mixed>> $fullTextSearch keyword (IMAP) search, which throws when the server cannot be searched
      *
      * @return array{hits: array<int, array<string, mixed>>, mode: string}
      */
-    public function search(int $owner, string $question, array $fullTextHits = []): array
+    public function search(int $owner, string $question, callable $fullTextSearch): array
     {
         $semantic = [];
+        $fullTextFailed = false;
+        try {
+            $fullTextHits = $fullTextSearch();
+        } catch (\Throwable $error) {
+            $fullTextHits = [];
+            $fullTextFailed = true;
+        }
         $mode = $fullTextHits === [] ? 'empty' : 'lexical';
 
         try {
@@ -71,6 +82,9 @@ final class SearchGateway
             $mode = $fullTextHits === [] ? 'semantic' : 'hybrid';
         } catch (\Throwable $error) {
             // The user's indexed terms still give a useful answer if Ollama is offline.
+            if ($fullTextFailed) {
+                return ['hits' => [], 'mode' => 'unavailable'];
+            }
         }
 
         return ['hits' => self::fuse($semantic, $fullTextHits), 'mode' => $mode];

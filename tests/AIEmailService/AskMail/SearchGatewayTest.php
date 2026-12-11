@@ -137,11 +137,41 @@ final class SearchGatewayTest extends TestCase
         yield 'empty configuration' => [[], false];
     }
 
+    public function testKeywordHitsAreUsedWhenVectorSearchIsDown(): void
+    {
+        $result = self::offlineGateway()->search(1, 'Lindqvist price', static fn (): array => [self::fullText('INBOX', 6)]);
+
+        self::assertSame('lexical', $result['mode']);
+        self::assertSame([6], array_column($result['hits'], 'uid_l'));
+    }
+
+    public function testSearchIsUnavailableWhenBothSearchesFail(): void
+    {
+        $result = self::offlineGateway()->search(1, 'Lindqvist price', static function (): array {
+            throw new \RuntimeException('Mail search failed');
+        });
+
+        self::assertSame(['hits' => [], 'mode' => 'unavailable'], $result);
+    }
+
+    public function testNoKeywordHitsWithVectorSearchDownIsStillEmpty(): void
+    {
+        $result = self::offlineGateway()->search(1, 'Lindqvist price', static fn (): array => []);
+
+        self::assertSame(['hits' => [], 'mode' => 'empty'], $result);
+    }
+
     public function testConstructorRejectsMissingConfiguration(): void
     {
         $this->expectException(\InvalidArgumentException::class);
 
         new SearchGateway(['solrUrl' => '']);
+    }
+
+    /** Solr and Ollama on a closed local port: every vector search request fails at once. */
+    private static function offlineGateway(): SearchGateway
+    {
+        return new SearchGateway(['solrUrl' => 'http://127.0.0.1:9/solr/core', 'ollamaUrl' => 'http://127.0.0.1:9']);
     }
 
     /** @return array<string, mixed> */
