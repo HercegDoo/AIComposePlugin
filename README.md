@@ -40,11 +40,37 @@ Ask your mail needs Solr 9.6 or newer, an Ollama instance running the `qwen3-emb
    ```
 
    `init_solr.py` creates only the separate Ask Mail collection on SolrCloud and adds a 1024-dimension vector field plus message coordinates. For standalone Solr, create an empty collection/core with the `_default` configset first, then run the initializer. The initializer can be rerun; it leaves existing fields in place. The embedding model and vector dimension must agree. Changing models or dimensions requires a new collection and a complete reindex.
-6. In the plugin's `config.inc.php`, set `aiAskMailEnabled = true` and configure `aiAskMailConfig` with URLs reachable **from the Roundcube PHP process**. Use the same collection and embedding model as the worker. Configure `aiSummaryProvider` for answers. Reload Roundcube and open **Ask your mail** on the mail page.
+6. In the plugin's `config.inc.php`, set `aiAskMailEnabled = true` and configure `aiAskMailConfig` with URLs reachable **from the Roundcube PHP process**. Use the same collection and embedding model as the worker. If Solr requires basic authentication, set `solrUser` and `solrPassword` in `aiAskMailConfig` (and `AIC_SOLR_USER` / `AIC_SOLR_PASSWORD` for the worker). Leave `tikaUrl` empty when no Tika server is available; PDF and Office attachments are then skipped. Configure `aiSummaryProvider` for answers. Reload Roundcube and open **Ask your mail** on the mail page.
 
 The worker visits every selectable folder except Drafts, Spam/Junk, and Trash, prioritizes new mail, and then indexes older mail newest first. It records per-folder UID progress in its Docker volume and resumes after restarts. A rolling pass removes indexed UIDs that IMAP no longer has; removed users and folders are also purged. UIDVALIDITY changes reset a folder's index. The dialog reports per-user indexing progress. Keep a single worker replica against a state volume.
 
 The default limits are 30 MB per email, 20 MB per attachment, and at most 80 sampled chunks per email (up to 24 for the body and 12 per attachment). Text is sampled across very long content. Adjust limits in `.env` after estimating Solr vector storage and Ollama throughput for your mailbox volume, and set matching `maxMessageBytes` and `maxAttachmentBytes` in `aiAskMailConfig`; oversized messages are counted as skipped. The vector collection stores embeddings and message coordinates, not message text. Roundcube's existing IMAP/FTS index handles keyword lookup. Keyword search stops starting new subscribed-folder searches after eight seconds; a single IMAP folder search can take longer. If keyword search cannot finish, vector matches still work. Vector matches count only when at least one Solr score reaches `minScore` in `aiAskMailConfig` (default `0.7`); matches up to 0.03 below it then count too, because general questions score all related mail similarly. Keyword matches always count, so unrelated mail is never listed just to fill the results. The answer shows only the messages it cites, and no messages when the mail does not answer the question. If the answer provider fails, every relevant match is listed instead. Search results are filtered by the signed-in Roundcube user ID and the matching message is reopened from that user's IMAP session before its excerpt can appear in an answer. The answer provider receives those excerpts; `aiDebugLogging` may record them when explicitly enabled. Attachments are sent to the configured Tika service for extraction. PDFs requiring OCR, images, and unsupported formats are outside this index.
+
+### Answers
+
+Each question sends at most **20** found emails to the answer provider, or **8** when `aiSummaryProvider` is `Ollama`, because Ollama runs models with a 4,096-token context by default. Up to half of these places go to different conversations first, so one long thread cannot fill them all. These limits are fixed in code. Questions such as "list all customers who…" can therefore only cover the emails that fit; with Ollama, expect incomplete lists.
+
+The answer provider is asked to return JSON. Ollama always receives `format: json`. The OpenAI provider sends `response_format: {"type": "json_object"}`; if an OpenAI-compatible server rejects that with HTTP 400, the request is retried once without JSON mode. Other errors are not retried, so a server that rejects JSON mode with a different status fails the answer. The Gemini provider has no JSON mode; it relies on the prompt alone.
+
+For a local Ollama answer model, use an instruction-tuned chat model and test it on your own mail. On CPU-only hosts, small models such as `qwen2.5:3b` answer within the time limit but make more mistakes with proposals and partial approvals; larger models are more accurate but often exceed the limit without a GPU. Provider requests time out after **60 seconds**. Ollama unloads idle models after 5 minutes by default, and the first question after that must load the model again, which can come close to the timeout. Set `OLLAMA_KEEP_ALIVE` (for example `30m`) on the Ollama server to keep models loaded.
+
+### Fallbacks
+
+- **Embeddings or Solr unavailable:** the question is answered from Roundcube's IMAP/FTS keyword results alone; when an answer is found, the dialog notes that semantic search is unavailable.
+- **Answer provider fails or times out:** the verified matching emails are listed without an answer, with a message that answer generation is unavailable.
+- **No matching email:** "No supported answer" is shown, without sources.
+- **Names not found:** if every name in the question (for example a company name) is missing from the found emails, the provider is not asked and "No supported answer" is shown.
+- **No citations:** an answer that cites none of the supplied emails is discarded and shown as "No supported answer". Sources are shown only when the answer cites them.
+
+### Known limits
+
+- **Large mailboxes:** the worker indexes one message at a time, embeds on the Ollama host, and runs as a single replica against one Solr core; on CPU-only hosts, a first full index of a large mail store can take a very long time. Answers are computed synchronously in the Roundcube request.
+- **Time limit:** each provider request is limited to 60 seconds; slow models or cold starts return the verified emails without an answer.
+- **Unanswered proposals:** when the newest email in a conversation is the user's own unanswered proposal, models can present it as agreed. The prompt asks for the last confirmed agreement first, but smaller models do not always follow it.
+- **Partial approvals:** a reply that accepts only part of a change can be reported as a full approval.
+- **Related emails with different subjects** are found only when keyword or vector search matches them; conversations are grouped by subject.
+- **Vague questions** such as "What about that thing?" can receive an answer about whichever emails matched best.
+- PDFs requiring OCR, images, and attachments without Tika are not searched.
 
 ## Install
 
@@ -123,9 +149,9 @@ Incoming summary wording lives in `src/AIEmailService/Summary/SummaryPromptBuild
 
 ## AI request diagnostics
 
-Set `$config['aiDebugLogging'] = true;` in the plugin's `config.inc.php` to record AI requests in Roundcube's `aicomposeplugin_ai.log` (or the configured Roundcube log driver). The setting is `false` by default. Each provider call produces a `request` record with a generated `request_id`, user ID, operation (`email`, `subject`, or `summary`), model, request options, and the complete system and user prompts. A matching `result` record includes status, duration, HTTP status when available, finish reason, and token counts reported by the provider. OpenAI and Gemini report prompt, completion, and total tokens; Gemini can also report thinking tokens. Ollama reports prompt and completion counts, from which the plugin computes a total. Missing provider usage is left empty, not estimated. A summary served from cache does not create a provider request or token record.
+Set `$config['aiDebugLogging'] = true;` in the plugin's `config.inc.php` to record AI requests in Roundcube's `aicomposeplugin_ai.log` (or the configured Roundcube log driver). The setting is `false` by default. Each provider call produces a `request` record with a generated `request_id`, user ID, operation (`email`, `subject`, `summary`, or `ask_mail`), model, request options, and the complete system and user prompts. A matching `result` record includes status, duration, HTTP status when available, finish reason, and token counts reported by the provider. OpenAI and Gemini report prompt, completion, and total tokens; Gemini can also report thinking tokens. Ollama reports prompt and completion counts, from which the plugin computes a total. Missing provider usage is left empty, not estimated. A summary served from cache does not create a provider request or token record.
 
-The log contains private email text, previous conversation, and possibly Sent style examples. A generated email reused as input for subject generation can also appear in the subsequent subject prompt. Restrict access to Roundcube's log destination and disable `aiDebugLogging` after troubleshooting. Configured API credentials and full provider response payloads are not dumped. For file logging, the destination follows Roundcube's `log_dir` and `log_file_ext` settings; with the default extension the filename is `aicomposeplugin_ai.log`.
+The log contains private email text, previous conversation, and possibly Sent style examples. For `ask_mail`, it contains the user's question and the excerpts of every email sent to the answer provider. A generated email reused as input for subject generation can also appear in the subsequent subject prompt. Restrict access to Roundcube's log destination and disable `aiDebugLogging` after troubleshooting. Configured API credentials and full provider response payloads are not dumped. For file logging, the destination follows Roundcube's `log_dir` and `log_file_ext` settings; with the default extension the filename is `aicomposeplugin_ai.log`.
 
 ## Incoming email summaries
 

@@ -12,6 +12,7 @@ config.inc.php
 /deploy/ask-mail/dovecot/pki/
 **/__pycache__/
 *.pyc
+/CLAUDE.md
 
 # Local Roundcube credentials and secrets
 /deploy/ask-mail/roundcube/secrets/
