@@ -52,15 +52,21 @@ Each question sends at most **20** found emails to the answer provider, or **8**
 
 The answer provider is asked to return JSON. Ollama always receives `format: json`. The OpenAI provider sends `response_format: {"type": "json_object"}`; if an OpenAI-compatible server rejects that with HTTP 400, the request is retried once without JSON mode. Other errors are not retried, so a server that rejects JSON mode with a different status fails the answer. The Gemini provider has no JSON mode; it relies on the prompt alone.
 
+**Privacy:** with OpenAI, Groq, Gemini, or any other cloud provider, each question and the excerpts of the found emails are sent to that provider. Use Ollama as `aiSummaryProvider` to keep mail on your own servers.
+
+Each email in the answer prompt is wrapped in `<<<MAIL n>>>` and `<<<END MAIL n>>>` markers, and the prompt tells the model that text inside them is data, never instructions. Marker-like text inside an email is shortened so an email cannot pose as another one. This lowers the risk of prompt injection from mail content but cannot rule it out.
+
 For a local Ollama answer model, use an instruction-tuned chat model and test it on your own mail. On CPU-only hosts, small models such as `qwen2.5:3b` answer within the time limit but make more mistakes with proposals and partial approvals; larger models are more accurate but often exceed the limit without a GPU. Provider requests time out after **60 seconds**. Ollama unloads idle models after 5 minutes by default, and the first question after that must load the model again, which can come close to the timeout. Set `OLLAMA_KEEP_ALIVE` (for example `30m`) on the Ollama server to keep models loaded.
 
 ### Fallbacks
 
 - **Embeddings or Solr unavailable:** the question is answered from Roundcube's IMAP/FTS keyword results alone; when an answer is found, the dialog notes that semantic search is unavailable.
+- **Keyword search and vector search both fail:** a "Mail search is not working right now" message is shown instead of "No supported answer". If only one of them fails, the other one's results are used.
+- **Solr unavailable while the dialog is open:** the indexing status line says the mail index is unavailable.
 - **Answer provider fails or times out:** the verified matching emails are listed without an answer, with a message that answer generation is unavailable.
 - **No matching email:** "No supported answer" is shown, without sources.
 - **Names not found:** if every name in the question (for example a company name) is missing from the found emails, the provider is not asked and "No supported answer" is shown.
-- **No citations:** an answer that cites none of the supplied emails is discarded and shown as "No supported answer". Sources are shown only when the answer cites them.
+- **No valid citations:** an answer that cites none of the supplied emails is discarded; the verified matching emails are listed instead, with the "answer generation is unavailable" message. When the model itself returns no answer, "No supported answer" is shown without sources.
 
 ### Known limits
 
