@@ -69,10 +69,8 @@ final class GenereteEmailAction extends AbstractAction implements ValidateAction
                 'subjectError' => $subjectError,
             ]);
         } catch (\Throwable $e) {
-            error_log('Error message: ' . $e->getMessage());
-            error_log('Error code: ' . $e->getCode());
-            error_log('Error file: ' . $e->getFile());
-            error_log('Error line: ' . $e->getLine());
+            // Only the error type: provider messages can repeat email text.
+            error_log('AIComposePlugin email generation failed: ' . \get_class($e));
 
             $this->rcmail->output->show_message($this->translation('ai_request_error'), 'error');
             $this->rcmail->output->send();
